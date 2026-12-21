@@ -1,0 +1,13 @@
+{
+  "name": "Hexhaven",
+  "short_name": "Hexhaven",
+  "description": "Online island trading & building game for 2–6 players",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c2f47",
+  "theme_color": "#123b5c",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
