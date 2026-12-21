@@ -35,7 +35,7 @@ npm test
 
 The game is one small Node.js server and uses WebSockets, so it needs a host that runs Node. Static-only hosts like GitHub Pages or plain Netlify won't work.
 
-**Render (free tier):**
+**Render (free tier):** click [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/sohamkulkarni3010-max/Kataan) and sign in. The included `render.yaml` sets everything up. Or do it by hand:
 1. Push this folder to a GitHub repository.
 2. On render.com, choose New → Web Service and pick the repo.
 3. Set the build command to `npm install` and the start command to `npm start`.
