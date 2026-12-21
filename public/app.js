@@ -291,6 +291,7 @@ function renderPanel() {
   if (S.bank) h += `<div class="box small muted">Bank: ${RES.map((r) => `${RI[r].icon}${S.bank[r]}`).join(' ')} · Dev cards left: ${S.devDeckCount}</div>`;
 
   if (S.phase === 'ended') h += '<div class="box"><button class="primary big" style="width:100%" data-a="newGame">Back to menu</button></div>';
+  else h += '<div class="box"><button class="small" style="width:100%" data-a="leaveGame">🚪 Leave game</button></div>';
   $('panel').innerHTML = h;
 }
 
@@ -358,6 +359,7 @@ $('panel').addEventListener('click', (e) => {
     act('bankTrade', { give: ui.bankGive, get: ui.bankGet }); return;
   }
   if (a === 'newGame') { $('leaveBtn').click(); return; }
+  if (a === 'leaveGame') { if (confirm('Leave this game? You can rejoin with the room link while it is still running.')) $('leaveBtn').click(); return; }
   if (a) act(a);
 });
 $('panel').addEventListener('change', (e) => {

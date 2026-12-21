@@ -71,8 +71,9 @@ io.on('connection', (socket) => {
   socket.on('leave', (_d, cb = () => {}) => {
     const game = rooms.get(socket.data.code);
     if (game) {
-      if (game.phase === 'lobby') game.removePlayer(socket.data.key);
       socket.leave(game.code);
+      if (game.phase === 'lobby') game.removePlayer(socket.data.key);
+      else game.playerDisconnected(socket.data.key);
       broadcast(game);
     }
     socket.data.code = null;
