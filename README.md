@@ -5,7 +5,7 @@ An online multiplayer island trading and building game for **2–6 players**. Co
 - Real-time online play: create a room and share the link or the 5-letter code.
 - 2–6 players. With 5–6 players you get a **large 30-tile island**, a bigger bank (24 of each resource) and a bigger dev-card deck.
 - Custom settings: time per move, dice, points to win, island size, the Raider discard limit, and the special building phase.
-- **Move timer**: 30, 60, 90 or 120 seconds per move, or no limit. When time runs out a bot plays the rest of that turn. After two misses in a row, or if someone leaves, a bot covers the seat until they come back and press "Take over".
+- **Move timer**: 15, 30, 60, 90 or 120 seconds per move, or no limit. When time runs out a bot plays the rest of that turn. After two misses in a row, or if someone leaves, a bot covers the seat until they come back and press "Take over".
 - **Bots**: the host can fill empty seats with bots, so you can also play alone.
 - **Balanced dice** (default): rolls are drawn from a shuffled deck of all 36 dice combinations, so numbers follow the expected odds closely and the same total never comes three times in a row. "Fully random" dice are also available.
 - **Special building phase** (on by default with 5–6 players): after each turn, every other player in order may build or buy development cards before the next player rolls. Trading and playing cards aren't allowed then. Players who can't afford anything, or are offline, are skipped automatically.

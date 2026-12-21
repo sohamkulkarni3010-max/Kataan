@@ -183,7 +183,7 @@ function renderLobby() {
   const host = S.hostId === S.you, st = S.settings, dis = host ? '' : 'disabled';
   const opts = (cur, list) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
   $('lobbySettings').innerHTML = `
-    <span title="When time runs out, a bot plays the move">Time per move</span><select id="setTimer" ${dis}>${opts(st.turnTimer, [[30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [0, 'No limit']])}</select>
+    <span title="When time runs out, a bot plays the move">Time per move</span><select id="setTimer" ${dis}>${opts(st.turnTimer, [[15, '15 seconds (fast)'], [30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [0, 'No limit']])}</select>
     <span title="Balanced dice follow the expected odds closely and avoid repeats">Dice</span><select id="setDice" ${dis}>${opts(st.dice, [['balanced', 'Balanced'], ['random', 'Fully random']])}</select>
     <span>Points to win</span><select id="setVp" ${dis}>${[6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((n) => `<option ${n === st.vpToWin ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <span>Island size</span><select id="setBoard" ${dis}>

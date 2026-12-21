@@ -138,7 +138,7 @@ const LOBBY_ONLY = new Set(['settings', 'color', 'start', 'addBot', 'removeBot']
 // These don't count as making a move, so they don't restart the move clock.
 const NOT_A_MOVE = new Set(['chat', 'offer', 'respond', 'cancelOffer', 'back']);
 
-const TIMERS = [0, 30, 60, 90, 120]; // seconds per move; 0 = no timer
+const TIMERS = [0, 15, 30, 60, 90, 120]; // seconds per move; 0 = no timer
 const BOT_NAMES = ['Pine', 'Fern', 'Gull', 'Ember', 'Reed', 'Moss'];
 const BOT_DELAY = 1100;       // pause between bot moves, so people can follow along
 const BUILD_WINDOW = 30;      // longest wait for someone in the special building phase
