@@ -7,6 +7,7 @@ An online multiplayer island trading and building game for **2–6 players**. Co
 - Custom settings: points to win, island size, the Raider discard limit, and the special building phase.
 - **Special building phase** (on by default with 5–6 players): after each turn, every other player in order may build or buy development cards before the next player rolls. Trading and playing cards aren't allowed then. Players who can't afford anything, or are offline, are skipped automatically.
 - Full rules: setup in snake order, dice production, the Raider on a 7 (discard, move, steal), harbours (3:1 and 2:1), bank trades, player-to-player trade offers, development cards (Knight, Road Building, Year of Plenty, Monopoly, Victory Point), Longest Road and Largest Army.
+- **3D board** (drawn with three.js): mountains, forests, brick piles, sheep, ships, houses and roads. Drag to turn it, scroll or pinch to zoom, or press **2D** for a flat board that is lighter on older devices.
 - Works on phones, tablets and desktops, and can be installed as an app ("Add to Home Screen" / "Install app").
 - Refreshing or reconnecting keeps your seat.
 - In-game chat and a game log.
@@ -26,7 +27,7 @@ npm start
 
 Open http://localhost:3000. Other people on the same Wi-Fi can join at `http://<your-computer's-IP>:3000`.
 
-To check the rules engine (it plays 50 full bot games):
+To check the rules engine (it plays 58 full bot games):
 
 ```bash
 npm test
@@ -62,5 +63,5 @@ Rooms are kept in memory, so restarting the server ends games in progress. Idle 
 |---|---|
 | `game.js` | Rules engine: board generation, every action, scoring |
 | `server.js` | Express + Socket.IO server: rooms, joining, reconnecting |
-| `public/` | Browser client: `index.html`, `app.js` (SVG board and UI), `style.css`, app manifest and icon |
+| `public/` | Browser client: `index.html`, `app.js` (interface), `board3d.js` (3D board), `svgboard.js` and `board.js` (2D board and tile art), `style.css`, app manifest and icon |
 | `test/sim.js` | Plays full random-bot games and checks the rules hold |

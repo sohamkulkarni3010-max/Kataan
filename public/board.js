@@ -38,7 +38,7 @@ const BoardArt = (() => {
 
   // ---------------- terrain painters (local coords, hex circumradius 1, centred on 0,0)
   const paint = {
-    forest(r) {
+    forest(r, ground) {
       let s = '<rect x="-1" y="-1" width="2" height="2" fill="url(#g-forest)"/>';
       // winding clearing path
       s += `<path d="M${f(-0.9 + r() * 0.2)},${f(0.3 + r() * 0.3)} Q${f(-0.1 + r() * 0.2)},${f(-0.2 + r() * 0.4)} ${f(0.8)},${f(-0.4 + r() * 0.3)}" stroke="#8a7a45" stroke-width=".05" fill="none" opacity=".55"/>`;
@@ -50,12 +50,13 @@ const BoardArt = (() => {
         s += `<circle cx="${f(t.x)}" cy="${f(t.y)}" r="${f(rad)}" fill="${c}"/>`;
         s += `<circle cx="${f(t.x - rad * 0.3)}" cy="${f(t.y - rad * 0.35)}" r="${f(rad * 0.45)}" fill="#bff0a0" opacity=".22"/>`;
       }
+      if (ground) return s;
       // a woodcutter's hut
       const hx = r() * 0.6 - 0.3, hy = 0.35 + r() * 0.2;
       s += `<rect x="${f(hx - 0.08)}" y="${f(hy - 0.04)}" width=".16" height=".09" fill="#8b5a2b" stroke="#3d2410" stroke-width=".012"/><path d="M${f(hx - 0.1)},${f(hy - 0.04)} L${f(hx)},${f(hy - 0.12)} L${f(hx + 0.1)},${f(hy - 0.04)} Z" fill="#6b3d1a"/>`;
       return s;
     },
-    pasture(r) {
+    pasture(r, ground) {
       let s = '<rect x="-1" y="-1" width="2" height="2" fill="url(#g-pasture)"/>';
       for (let i = 0; i < 7; i++) s += `<polygon points="${blob(r, r() * 1.4 - 0.7, r() * 1.4 - 0.7, 0.18 + r() * 0.2, 8, 0.4)}" fill="${pick(r, ['#b9e07c', '#86bd4c', '#a5d468'])}" opacity=".55"/>`;
       for (const t of scatter(r, 45, 0.95)) s += `<path d="M${f(t.x - 0.025)},${f(t.y)} l.025,-.05 l.025,.05" stroke="#5c8f2f" stroke-width=".012" fill="none" opacity=".7"/>`;
@@ -63,6 +64,7 @@ const BoardArt = (() => {
       const fy = r() * 0.5 - 0.1;
       s += `<path d="M-.9,${f(fy)} Q0,${f(fy - 0.25 + r() * 0.5)} .9,${f(fy + r() * 0.3 - 0.15)}" stroke="#8d7a5a" stroke-width=".035" fill="none" stroke-dasharray=".05 .025" opacity=".8"/>`;
       for (let i = 0; i < 3; i++) s += `<circle cx="${f(r() * 1.2 - 0.6)}" cy="${f(r() * 1.2 - 0.6)}" r="${f(0.05 + r() * 0.04)}" fill="#3e8a35"/>`;
+      if (ground) return s;
       // sheep
       for (const t of scatter(r, 5, 0.75, 0.22)) {
         const d = r() < 0.5 ? -1 : 1;
@@ -73,7 +75,7 @@ const BoardArt = (() => {
       }
       return s;
     },
-    fields(r) {
+    fields(r, ground) {
       let s = '<rect x="-1" y="-1" width="2" height="2" fill="#d9a536"/>';
       const tones = ['#e9c54a', '#d4942a', '#f0d56c', '#c98a26', '#e6b43e'];
       const ang = r() * 60 - 30;
@@ -90,18 +92,19 @@ const BoardArt = (() => {
       s += `<path d="M-1,${f(y0)} C-.3,${f(y0 + 0.4)} .2,${f(y0 - 0.4)} 1,${f(y0 + 0.1)}" stroke="#9b6b3a" stroke-width=".06" fill="none"/>`;
       s += `<path d="M-1,${f(y0 - 0.06)} C-.3,${f(y0 + 0.34)} .2,${f(y0 - 0.46)} 1,${f(y0 + 0.04)}" stroke="#4d7f2c" stroke-width=".03" fill="none" stroke-dasharray=".04 .03"/>`;
       for (let i = 0; i < 4; i++) { const x = r() * 1.4 - 0.7, y = r() * 1.2 - 0.6; s += `<circle cx="${f(x + 0.015)}" cy="${f(y + 0.02)}" r=".055" fill="#000" opacity=".2"/><circle cx="${f(x)}" cy="${f(y)}" r=".055" fill="#3f7d2e"/>`; }
+      if (ground) return s;
       // barn
       const bx = r() * 0.8 - 0.4, by = -0.45 - r() * 0.15;
       s += `<rect x="${f(bx - 0.08)}" y="${f(by)}" width=".16" height=".1" fill="#a33b23" stroke="#4a160b" stroke-width=".012"/><path d="M${f(bx - 0.1)},${f(by)} L${f(bx)},${f(by - 0.08)} L${f(bx + 0.1)},${f(by)} Z" fill="#5b4636"/>`;
       return s;
     },
-    hills(r) {
+    hills(r, ground) {
       let s = '<rect x="-1" y="-1" width="2" height="2" fill="url(#g-hills)"/>';
       // terraced clay pit
       const px = r() * 0.4 - 0.2, py = r() * 0.4 - 0.1;
       s += `<ellipse cx="${f(px)}" cy="${f(py)}" rx=".5" ry=".36" fill="#c4724a"/><ellipse cx="${f(px)}" cy="${f(py + 0.02)}" rx=".38" ry=".26" fill="#b0603a"/><ellipse cx="${f(px)}" cy="${f(py + 0.04)}" rx=".24" ry=".16" fill="#9c5232"/><ellipse cx="${f(px)}" cy="${f(py + 0.05)}" rx=".12" ry=".08" fill="#d38a5d"/>`;
       // rocky red ridges
-      const rocks = scatter(r, 20, 0.97, 0.16).filter((p) => ((p.x - px) / 0.5) ** 2 + ((p.y - py) / 0.36) ** 2 > 1).sort((a, b) => a.y - b.y);
+      const rocks = scatter(r, ground ? 8 : 20, 0.97, 0.16).filter((p) => ((p.x - px) / 0.5) ** 2 + ((p.y - py) / 0.36) ** 2 > 1).sort((a, b) => a.y - b.y);
       for (const p of rocks) {
         const rad = 0.11 + r() * 0.08;
         s += `<polygon points="${blob(r, p.x + 0.025, p.y + 0.04, rad, 7)}" fill="#4a1b08" opacity=".6"/>`;
@@ -111,9 +114,10 @@ const BoardArt = (() => {
       for (const t of scatter(r, 14, 0.9)) s += `<circle cx="${f(t.x)}" cy="${f(t.y)}" r=".03" fill="#4f7f2a"/>`;
       return s;
     },
-    mountains(r) {
+    mountains(r, ground) {
       let s = '<rect x="-1" y="-1" width="2" height="2" fill="url(#g-mountains)"/>';
-      const peaks = scatter(r, 9, 0.9, 0.32).sort((a, b) => a.y - b.y);
+      const peaks = scatter(r, ground ? 0 : 9, 0.9, 0.32).sort((a, b) => a.y - b.y);
+      if (ground) for (let i = 0; i < 12; i++) s += `<polygon points="${blob(r, r() * 1.6 - 0.8, r() * 1.6 - 0.8, 0.12 + r() * 0.12, 7)}" fill="${pick(r, ['#9aa1a8', '#6f767e', '#858c94', '#b7bdc3'])}" opacity=".8"/>`;
       for (const p of peaks) {
         const w = 0.28 + r() * 0.18, h = 0.35 + r() * 0.25, tipX = p.x + (r() * 0.1 - 0.05), tipY = p.y - h * 0.6, base = p.y + h * 0.4;
         s += `<polygon points="${f(p.x - w)},${f(base + 0.03)} ${f(tipX + 0.03)},${f(tipY + 0.03)} ${f(p.x + w + 0.04)},${f(base + 0.03)}" fill="#1f2328" opacity=".35"/>`;
@@ -244,5 +248,5 @@ const BoardArt = (() => {
       <circle cx="0" cy="-.17" r=".1" fill="url(#g-robber)" stroke="#000" stroke-width=".015"/>
       <ellipse cx="0" cy=".2" rx=".16" ry=".04" fill="#2a2a2a"/></g>`;
   }
-  return { staticLayer, building, road, robber };
+  return { staticLayer, building, road, robber, paint, defs, rng };
 })();

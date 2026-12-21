@@ -8,6 +8,8 @@ const { Game, GameError } = require('./game');
 const PORT = process.env.PORT || 3000;
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));
+// 3D library for the board (served from the installed package)
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));
 app.get('/health', (_req, res) => res.send('ok'));
 
 const server = http.createServer(app);
