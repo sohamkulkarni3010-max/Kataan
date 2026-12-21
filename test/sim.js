@@ -25,11 +25,13 @@ function playGame(n, opts = {}) {
   const keys = [];
   for (let i = 0; i < n; i++) { keys.push('key-' + i + '-xxxxxxxx'); g.addPlayer(keys[i], 'Bot' + i); }
   if (opts.board) g.do_settings(g.players[0], { settings: { boardSize: opts.board } });
+  if (opts.sb) g.do_settings(g.players[0], { settings: { specialBuild: opts.sb } });
   g.act(g.players.find((p) => p.id === g.hostId).key, { type: 'start' });
   assert.strictEqual(g.board.hexes.length, (n > 4 || opts.board === 'large') && opts.board !== 'standard' ? 30 : 19);
 
   let steps = 0;
-  const stats = { trades: 0, devPlayed: 0, cities: 0, sevens: 0 };
+  const stats = { trades: 0, devPlayed: 0, cities: 0, sevens: 0, sbBuilds: 0 };
+  assert.strictEqual(g.sbEnabled, opts.sb === 'on' || (opts.sb !== 'off' && n >= 5));
   while (g.phase !== 'ended' && steps++ < 20000) {
     // discards from anybody
     if (g.subphase === 'discard') {
@@ -47,6 +49,31 @@ function playGame(n, opts = {}) {
     if (g.phase === 'setup') {
       if (g.subphase === 'settlement') assert(tryAct(g, p.key, { type: 'build', kind: 'settlement', id: pick(L.settlements) }));
       else assert(tryAct(g, p.key, { type: 'build', kind: 'road', id: pick(L.roads) }));
+      continue;
+    }
+    if (g.subphase === 'specialBuild') {
+      assert(g.sbEnabled, 'special build without it enabled');
+      const b = g.actor();
+      assert(b !== g.current(), 'player who ended the turn is building');
+      assert(g.canBuildAnything(b), 'builder who cannot afford anything was not skipped');
+      // forbidden during the special building phase
+      assert(!tryAct(g, b.key, { type: 'bankTrade', give: 'grain', get: 'wool' }), 'bank trade allowed in special build');
+      assert(!tryAct(g, b.key, { type: 'offer', give: { grain: 1 }, get: { wool: 1 } }), 'offer allowed in special build');
+      assert(!tryAct(g, b.key, { type: 'playDev', card: 'knight' }), 'dev card played in special build');
+      assert(!tryAct(g, b.key, { type: 'roll' }), 'roll allowed in special build');
+      for (const q of g.players) if (q !== b) assert(!tryAct(g, q.key, { type: 'buyDev' }) || false, 'non-builder bought');
+      const L2 = g.legalFor(b);
+      const before = g.sbIdx;
+      const tries = [() => L2.cities.length && tryAct(g, b.key, { type: 'build', kind: 'city', id: pick(L2.cities) }),
+        () => L2.settlements.length && tryAct(g, b.key, { type: 'build', kind: 'settlement', id: pick(L2.settlements) }),
+        () => tryAct(g, b.key, { type: 'buyDev' }),
+        () => L2.roads.length && tryAct(g, b.key, { type: 'build', kind: 'road', id: pick(L2.roads) })];
+      let built = false;
+      if (Math.random() < 0.7) for (const t of tries) if (t()) { built = true; stats.sbBuilds++; break; }
+      if (!built || (g.subphase === 'specialBuild' && g.sbIdx === before && Math.random() < 0.5)) {
+        if (g.subphase === 'specialBuild' && g.actor() === b) assert(tryAct(g, b.key, { type: 'passBuild' }));
+      }
+      conserve(g);
       continue;
     }
     switch (g.subphase) {
@@ -111,8 +138,11 @@ function playGame(n, opts = {}) {
 
 const results = [];
 for (const n of [2, 3, 4, 5, 6, 6, 6, 6]) for (let i = 0; i < 6; i++) results.push({ n, ...playGame(n) });
+for (let i = 0; i < 4; i++) results.push({ n: 6, ...playGame(6, { sb: 'off' }) });
+for (let i = 0; i < 4; i++) results.push({ n: 3, ...playGame(3, { sb: 'on' }) });
 results.push({ n: 3, ...playGame(3, { board: 'large' }) });
 results.push({ n: 6, ...playGame(6, { board: 'standard' }) });
 const avg = (k) => (results.reduce((s, r) => s + r[k], 0) / results.length).toFixed(1);
 console.log(`Played ${results.length} full games OK. avg turns ${avg('turns')}, trades ${avg('trades')}, devs ${avg('devPlayed')}, cities ${avg('cities')}, 7s ${avg('sevens')}`);
+console.log(`Special-build purchases: ${results.reduce((s, r) => s + r.sbBuilds, 0)} across ${results.filter((r) => r.sbBuilds).length} games`);
 console.log(`Longest road awarded in ${results.filter((r) => r.roadHolder).length}, largest army in ${results.filter((r) => r.armyHolder).length} games`);

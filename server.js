@@ -95,7 +95,7 @@ io.on('connection', (socket) => {
     const others = (await io.in(game.code).fetchSockets()).some((s) => s.data.key === socket.data.key);
     if (others) return;
     if (game.phase === 'lobby') game.removePlayer(socket.data.key);
-    else { const p = game.byKey(socket.data.key); if (p) p.connected = false; }
+    else game.playerDisconnected(socket.data.key);
     broadcast(game);
   });
 });

@@ -97,6 +97,7 @@ function show(id) { ['home', 'lobby', 'game'].forEach((x) => $(x).classList.togg
 const me = () => S && S.players.find((p) => p.id === S.you);
 const pById = (id) => S.players.find((p) => p.id === id);
 const myTurn = () => S && S.currentId === S.you;
+const myBuild = () => S && S.subphase === 'specialBuild' && S.builderId === S.you;
 
 // ---------------------------------------------------------------- render
 function render() {
@@ -132,11 +133,16 @@ function renderLobby() {
       <option value="auto" ${st.boardSize === 'auto' ? 'selected' : ''}>Auto (large for 5–6 players)</option>
       <option value="standard" ${st.boardSize === 'standard' ? 'selected' : ''}>Standard (19 tiles)</option>
       <option value="large" ${st.boardSize === 'large' ? 'selected' : ''}>Large (30 tiles)</option></select>
-    <span>Raider discard when over</span><select id="setDiscard" ${dis}>${[5, 6, 7, 8, 9, 10, 12].map((n) => `<option ${n === st.discardLimit ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+    <span>Raider discard when over</span><select id="setDiscard" ${dis}>${[5, 6, 7, 8, 9, 10, 12].map((n) => `<option ${n === st.discardLimit ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <span title="After each turn, the other players may build (no trading)">Special building phase</span><select id="setSb" ${dis}>
+      <option value="auto" ${st.specialBuild === 'auto' ? 'selected' : ''}>Auto (5–6 players)</option>
+      <option value="on" ${st.specialBuild === 'on' ? 'selected' : ''}>Always on</option>
+      <option value="off" ${st.specialBuild === 'off' ? 'selected' : ''}>Off</option></select>`;
   if (host) {
     $('setVp').onchange = (e) => act('settings', { settings: { vpToWin: +e.target.value } });
     $('setBoard').onchange = (e) => act('settings', { settings: { boardSize: e.target.value } });
     $('setDiscard').onchange = (e) => act('settings', { settings: { discardLimit: +e.target.value } });
+    $('setSb').onchange = (e) => act('settings', { settings: { specialBuild: e.target.value } });
   }
   $('startBtn').classList.toggle('hidden', !host);
   $('startBtn').disabled = S.players.length < 2;
@@ -146,7 +152,8 @@ function renderLobby() {
 }
 
 function syncMode() {
-  if (!myTurn() || S.phase === 'ended') { mode = null; return; }
+  if (myBuild()) { if (!['road', 'settlement', 'city'].includes(mode)) mode = null; return; }
+  if (!myTurn() || S.phase === 'ended' || S.subphase === 'specialBuild') { mode = null; return; }
   if (S.phase === 'setup') mode = S.subphase === 'settlement' ? 'settlement' : 'road';
   else if (S.subphase === 'moveRobber') mode = 'robber';
   else if (S.subphase === 'roadBuilding') mode = 'road';
@@ -226,7 +233,7 @@ function drawBoard() {
 $('board').addEventListener('click', (e) => {
   const t = e.target.closest('[data-v],[data-e],[data-h]');
   if (!t || !S) return;
-  if (t.dataset.e !== undefined && mode === 'road') { act('build', { kind: 'road', id: +t.dataset.e }); if (S.phase === 'main' && S.subphase === 'actions') mode = null; }
+  if (t.dataset.e !== undefined && mode === 'road') { act('build', { kind: 'road', id: +t.dataset.e }); if (S.phase === 'main' && (S.subphase === 'actions' || S.subphase === 'specialBuild')) mode = null; }
   else if (t.dataset.v !== undefined && (mode === 'settlement' || mode === 'city')) { act('build', { kind: mode, id: +t.dataset.v }); if (S.phase === 'main') mode = null; }
   else if (t.dataset.h !== undefined && mode === 'robber') act('moveRobber', { hex: +t.dataset.h });
 });
@@ -243,11 +250,16 @@ function renderBanner() {
     txt = `Raider! Waiting for ${names.join(', ')} to discard`;
   } else if (S.subphase === 'moveRobber') txt = mine ? 'Click a tile to move the Raider' : `${esc(cur.name)} is moving the Raider`;
   else if (S.subphase === 'steal') txt = mine ? 'Choose who to steal from' : `${esc(cur.name)} is choosing who to rob`;
-  else if (S.subphase === 'roadBuilding') txt = mine ? `Place ${S.freeRoads} free road${S.freeRoads > 1 ? 's' : ''}` : `${esc(cur.name)} is building free roads`;
+  else if (S.subphase === 'specialBuild') {
+    const next = esc(pById(S.nextId).name);
+    txt = myBuild()
+      ? (mode ? `Special building: click a glowing spot to build a ${mode}` : `🔨 Special building phase: you may build or buy before ${next} rolls (no trading)`)
+      : `🔨 Special building: ${esc(pById(S.builderId).name)} may build before ${next} rolls`;
+  } else if (S.subphase === 'roadBuilding') txt = mine ? `Place ${S.freeRoads} free road${S.freeRoads > 1 ? 's' : ''}` : `${esc(cur.name)} is building free roads`;
   else if (mine) txt = mode ? `Click a glowing spot to build a ${mode} (or press the button again to cancel)` : 'Your turn – build, trade, then end your turn';
   else txt = `${esc(cur.name)}'s turn`;
   $('banner').innerHTML = txt;
-  $('banner').classList.toggle('mine', mine && S.phase !== 'ended');
+  $('banner').classList.toggle('mine', S.subphase === 'specialBuild' ? myBuild() : mine && S.phase !== 'ended');
 }
 
 function renderDice() {
@@ -258,16 +270,17 @@ function renderDice() {
 function renderPanel() {
   const m = me(), my = S.me, mine = myTurn(), main = S.phase === 'main';
   const acts = mine && main && S.subphase === 'actions';
+  const builds = acts || myBuild();
   let h = '';
 
   // players
   h += `<div class="box"><h4>Players <span class="muted small">Room ${S.code} · to win: ${S.settings.vpToWin}</span></h4><div class="players">`;
   for (const p of S.players) {
     const badges = (S.longestRoad.pid === p.id ? '<span class="badge" title="Longest Road">🛣️ +2</span>' : '') + (S.largestArmy.pid === p.id ? '<span class="badge" title="Largest Army">⚔️ +2</span>' : '');
-    h += `<div class="pl ${p.id === S.currentId ? 'turn' : ''} ${p.connected ? '' : 'off'}">
+    h += `<div class="pl ${p.id === S.currentId && S.subphase !== 'specialBuild' ? 'turn' : ''} ${p.id === S.builderId ? 'building' : ''} ${p.connected ? '' : 'off'}">
       <span class="swatch" style="background:${p.color}"></span>
       <div><div class="nm">${esc(p.name)}${p.id === S.you ? ' (you)' : ''}${badges}</div>
-      <div class="st">🃏 ${p.resCount} · 📜 ${p.devCount} · ⚔️ ${p.knights} · 🛣️ ${p.roadLen}</div></div>
+      <div class="st">${p.id === S.builderId ? '🔨 building · ' : ''}🃏 ${p.resCount} · 📜 ${p.devCount} · ⚔️ ${p.knights} · 🛣️ ${p.roadLen}</div></div>
       <div class="vp" title="Victory points">${p.vp}${p.id === S.you || S.phase === 'ended' ? '' : '+'}</div></div>`;
   }
   h += '</div></div>';
@@ -286,11 +299,13 @@ function renderPanel() {
     h += '<div class="box"><h4>Actions</h4><div class="actions">';
     if (mine && S.subphase === 'roll') h += '<button class="primary big wide" data-a="roll">🎲 Roll dice</button>';
     if (mine && S.subphase === 'roadBuilding') h += '<button class="wide" data-a="endRoadBuilding">Skip remaining free roads</button>';
-    h += `<button data-mode="road" class="${mode === 'road' && acts ? 'on' : ''}" ${acts && can(C.road) && m.roadsLeft ? '' : 'disabled'}>Road (${m.roadsLeft})<span class="cost">${costIcons(C.road)}</span></button>
-      <button data-mode="settlement" class="${mode === 'settlement' && acts ? 'on' : ''}" ${acts && can(C.settlement) && m.settlementsLeft ? '' : 'disabled'}>Settlement (${m.settlementsLeft})<span class="cost">${costIcons(C.settlement)}</span></button>
-      <button data-mode="city" class="${mode === 'city' && acts ? 'on' : ''}" ${acts && can(C.city) && m.citiesLeft ? '' : 'disabled'}>City (${m.citiesLeft})<span class="cost">${costIcons(C.city)}</span></button>
-      <button data-a="buyDev" ${acts && can(C.dev) && S.devDeckCount ? '' : 'disabled'}>Dev card (${S.devDeckCount})<span class="cost">${costIcons(C.dev)}</span></button>`;
+    if (myBuild()) h += '<div class="wide small sbnote">🔨 Special building phase – build or buy now, or pass.</div>';
+    h += `<button data-mode="road" class="${mode === 'road' && builds ? 'on' : ''}" ${builds && can(C.road) && m.roadsLeft ? '' : 'disabled'}>Road (${m.roadsLeft})<span class="cost">${costIcons(C.road)}</span></button>
+      <button data-mode="settlement" class="${mode === 'settlement' && builds ? 'on' : ''}" ${builds && can(C.settlement) && m.settlementsLeft ? '' : 'disabled'}>Settlement (${m.settlementsLeft})<span class="cost">${costIcons(C.settlement)}</span></button>
+      <button data-mode="city" class="${mode === 'city' && builds ? 'on' : ''}" ${builds && can(C.city) && m.citiesLeft ? '' : 'disabled'}>City (${m.citiesLeft})<span class="cost">${costIcons(C.city)}</span></button>
+      <button data-a="buyDev" ${builds && can(C.dev) && S.devDeckCount ? '' : 'disabled'}>Dev card (${S.devDeckCount})<span class="cost">${costIcons(C.dev)}</span></button>`;
     if (mine && S.subphase === 'actions') h += '<button class="primary big wide" data-a="endTurn">End turn ➜</button>';
+    if (myBuild()) h += '<button class="primary big wide" data-a="passBuild">Done building ➜</button>';
     h += '</div></div>';
   }
 
@@ -350,7 +365,7 @@ function renderTrade(acts) {
       <div class="row"><select id="bankGive"><option value="">Give…</option>${RES.map((r) => `<option value="${r}" ${ui.bankGive === r ? 'selected' : ''} ${my.resources[r] >= R[r] ? '' : 'disabled'}>${R[r]}× ${RI[r].icon} ${RI[r].name}</option>`).join('')}</select>
       <select id="bankGet"><option value="">Get…</option>${RES.map((r) => `<option value="${r}" ${ui.bankGet === r ? 'selected' : ''}>1× ${RI[r].icon} ${RI[r].name}</option>`).join('')}</select>
       <button class="small primary" data-a="bankTrade">Trade</button></div>`;
-  } else if (!o) h += '<div class="small muted">Trading opens on your turn after rolling. Offers from others appear here.</div>';
+  } else if (!o) h += `<div class="small muted">${S.subphase === 'specialBuild' ? 'No trading during the special building phase.' : 'Trading opens on your turn after rolling. Offers from others appear here.'}</div>`;
   return h + '</div>';
 }
 

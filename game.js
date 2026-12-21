@@ -129,7 +129,7 @@ function generateBoard(large) {
 
 // ---------------------------------------------------------------- game
 const ACTIONS = new Set(['chat', 'settings', 'color', 'start', 'build', 'roll', 'discard', 'moveRobber', 'steal',
-  'buyDev', 'playDev', 'endRoadBuilding', 'bankTrade', 'offer', 'respond', 'acceptOffer', 'cancelOffer', 'endTurn']);
+  'buyDev', 'playDev', 'endRoadBuilding', 'passBuild', 'bankTrade', 'offer', 'respond', 'acceptOffer', 'cancelOffer', 'endTurn']);
 
 class Game {
   constructor(code) {
@@ -137,7 +137,7 @@ class Game {
     this.phase = 'lobby';
     this.players = [];
     this.hostId = null;
-    this.settings = { vpToWin: 10, boardSize: 'auto', discardLimit: 7 };
+    this.settings = { vpToWin: 10, boardSize: 'auto', discardLimit: 7, specialBuild: 'auto' };
     this.log = [];
     this.chat = [];
     this.lastActivity = Date.now();
@@ -170,7 +170,9 @@ class Game {
   }
   addLog(text) { this.log.push({ t: Date.now(), text }); if (this.log.length > 200) this.log.shift(); }
   current() { return this.players[this.turn]; }
-  requireTurn(p) { if (this.current() !== p) fail('It is not your turn'); }
+  // The player allowed to act right now: during the special building phase that is the builder.
+  actor() { return this.subphase === 'specialBuild' ? this.players[this.sbOrder[this.sbIdx]] : this.current(); }
+  requireTurn(p) { if (this.actor() !== p) fail(this.subphase === 'specialBuild' ? 'Wait for your chance to build' : 'It is not your turn'); }
   requireSub(...subs) { if (!subs.includes(this.subphase)) fail('You cannot do that right now'); }
   requireMain() { if (this.phase !== 'main') fail('You cannot do that right now'); }
 
@@ -206,6 +208,10 @@ class Game {
     if (s.discardLimit !== undefined) {
       if (!Number.isInteger(s.discardLimit) || s.discardLimit < 5 || s.discardLimit > 15) fail('Discard limit must be 5–15');
       this.settings.discardLimit = s.discardLimit;
+    }
+    if (s.specialBuild !== undefined) {
+      if (!['auto', 'on', 'off'].includes(s.specialBuild)) fail('Bad special building setting');
+      this.settings.specialBuild = s.specialBuild;
     }
   }
   do_color(p, a) {
@@ -251,7 +257,10 @@ class Game {
     this.returnTo = null;
     this.lastSettlement = null;
     this.winner = null;
-    this.addLog(`Game started on the ${large ? 'large (5–6 player)' : 'standard'} island. First to ${this.settings.vpToWin} points wins!`);
+    this.sbEnabled = this.settings.specialBuild === 'on' || (this.settings.specialBuild === 'auto' && n >= 5);
+    this.sbOrder = [];
+    this.sbIdx = 0;
+    this.addLog(`Game started on the ${large ? 'large (5–6 player)' : 'standard'} island. First to ${this.settings.vpToWin} points wins!${this.sbEnabled ? ' Special building phase is on.' : ''}`);
     this.addLog(`Turn order: ${this.players.map((q) => q.name).join(' → ')}`);
   }
 
@@ -331,7 +340,7 @@ class Game {
       if (this.subphase === 'roadBuilding') {
         this.freeRoads--;
       } else {
-        this.requireSub('actions');
+        this.requireSub('actions', 'specialBuild');
         this.pay(p, COSTS.road);
       }
       this.roads[e.id] = p.id;
@@ -343,7 +352,7 @@ class Game {
       }
       this.updateLongestRoad();
     } else if (kind === 'settlement') {
-      this.requireSub('actions');
+      this.requireSub('actions', 'specialBuild');
       const v = this.validVertex(a.id);
       if (p.settlementsLeft <= 0) fail('No settlements left – upgrade one to a city');
       if (!this.canSettle(p, v.id, true)) fail('Settlements need a road of yours and 2 spaces from other buildings');
@@ -353,7 +362,7 @@ class Game {
       this.addLog(`${p.name} built a settlement`);
       this.updateLongestRoad();
     } else if (kind === 'city') {
-      this.requireSub('actions');
+      this.requireSub('actions', 'specialBuild');
       const v = this.validVertex(a.id);
       const b = this.buildings[v.id];
       if (!b || b.owner !== p.id || b.type !== 'settlement') fail('Cities upgrade one of your settlements');
@@ -364,6 +373,7 @@ class Game {
       p.settlementsLeft++;
       this.addLog(`${p.name} upgraded a settlement to a city`);
     } else fail('Bad build');
+    this.sbAfterBuild(p);
   }
 
   // ---------- longest road / largest army
@@ -525,11 +535,12 @@ class Game {
 
   // ---------- development cards
   do_buyDev(p) {
-    this.requireMain(); this.requireTurn(p); this.requireSub('actions');
+    this.requireMain(); this.requireTurn(p); this.requireSub('actions', 'specialBuild');
     if (!this.devDeck.length) fail('No development cards left');
     this.pay(p, COSTS.dev);
     p.devCards.push({ type: this.devDeck.pop(), bought: this.turnNumber });
     this.addLog(`${p.name} bought a development card`);
+    this.sbAfterBuild(p);
   }
   do_playDev(p, a) {
     this.requireMain(); this.requireTurn(p); this.requireSub('roll', 'actions');
@@ -633,25 +644,72 @@ class Game {
     this.requireMain(); this.requireTurn(p); this.requireSub('actions');
     this.tradeOffer = null;
     p.playedDevThisTurn = false;
+    if (this.sbEnabled) {
+      const n = this.players.length;
+      this.sbOrder = [...Array(n - 1).keys()].map((k) => (this.turn + 1 + k) % n);
+      this.sbIdx = 0;
+      this.subphase = 'specialBuild';
+      this.sbAdvance();
+    } else this.nextTurn();
+  }
+  nextTurn() {
+    this.subphase = 'roll';
+    this.sbOrder = [];
+    this.sbIdx = 0;
     this.turn = (this.turn + 1) % this.players.length;
     this.turnNumber++;
-    this.subphase = 'roll';
     this.dice = null;
     this.addLog(`— ${this.current().name}'s turn —`);
+  }
+
+  // ---------- special building phase (5–6 players)
+  // After each turn, every other player in order may build or buy dev cards (no trading, no playing cards).
+  // Players who can't afford anything, or are offline, are skipped automatically.
+  canBuildAnything(p) {
+    const r = p.resources, { vertices, edges } = this.board;
+    if (this.devDeck.length && hasRes(r, COSTS.dev)) return true;
+    if (p.citiesLeft && hasRes(r, COSTS.city) && Object.values(this.buildings).some((b) => b.owner === p.id && b.type === 'settlement')) return true;
+    if (p.settlementsLeft && hasRes(r, COSTS.settlement) && vertices.some((v) => this.canSettle(p, v.id, true))) return true;
+    if (p.roadsLeft && hasRes(r, COSTS.road) && edges.some((e) => this.canRoad(p, e.id))) return true;
+    return false;
+  }
+  sbAdvance() {
+    while (this.sbIdx < this.sbOrder.length) {
+      const q = this.players[this.sbOrder[this.sbIdx]];
+      if (q.connected && this.canBuildAnything(q)) return;
+      this.sbIdx++;
+    }
+    this.nextTurn();
+  }
+  sbAfterBuild(p) {
+    if (this.subphase === 'specialBuild' && this.actor() === p && !this.canBuildAnything(p)) { this.sbIdx++; this.sbAdvance(); }
+  }
+  do_passBuild(p) {
+    this.requireMain(); this.requireSub('specialBuild'); this.requireTurn(p);
+    this.sbIdx++;
+    this.sbAdvance();
+  }
+  // Called by the server when a player's last connection drops.
+  playerDisconnected(key) {
+    const p = this.byKey(key);
+    if (!p) return;
+    p.connected = false;
+    if (this.phase === 'main' && this.subphase === 'specialBuild' && this.actor() === p) { this.sbIdx++; this.sbAdvance(); }
   }
 
   // ---------- views
   legalFor(p) {
     const L = { settlements: [], roads: [], cities: [], hexes: [] };
-    if (!this.board || this.current() !== p) return L;
+    if (!this.board || this.actor() !== p) return L;
     const { vertices, edges, hexes } = this.board;
     if (this.phase === 'setup') {
       if (this.subphase === 'settlement') L.settlements = vertices.filter((v) => this.vertexFree(v.id)).map((v) => v.id);
       else L.roads = vertices[this.lastSettlement].edges.filter((e) => this.roads[e] === undefined);
     } else if (this.phase === 'main') {
-      if ((this.subphase === 'actions' || this.subphase === 'roadBuilding') && p.roadsLeft > 0)
+      const building = this.subphase === 'actions' || this.subphase === 'specialBuild';
+      if ((building || this.subphase === 'roadBuilding') && p.roadsLeft > 0)
         L.roads = edges.filter((e) => this.canRoad(p, e.id)).map((e) => e.id);
-      if (this.subphase === 'actions') {
+      if (building) {
         if (p.settlementsLeft > 0) L.settlements = vertices.filter((v) => this.canSettle(p, v.id, true)).map((v) => v.id);
         if (p.citiesLeft > 0) L.cities = Object.keys(this.buildings).filter((k) => this.buildings[k].owner === p.id && this.buildings[k].type === 'settlement').map(Number);
       }
@@ -681,7 +739,9 @@ class Game {
     if (!started) return view;
     Object.assign(view, {
       board: this.board, buildings: this.buildings, roads: this.roads, robberHex: this.robberHex,
-      currentId: this.current().id, subphase: this.subphase, dice: this.dice, bank: this.bank,
+      currentId: this.current().id, sbEnabled: this.sbEnabled,
+      builderId: this.subphase === 'specialBuild' ? this.actor().id : null,
+      nextId: this.players[(this.turn + 1) % this.players.length].id, subphase: this.subphase, dice: this.dice, bank: this.bank,
       devDeckCount: this.devDeck.length, longestRoad: this.longestRoad, largestArmy: this.largestArmy,
       tradeOffer: this.tradeOffer, pendingDiscards: this.pendingDiscards, stealFrom: this.stealFrom,
       freeRoads: this.freeRoads, winner: this.winner, turnNumber: this.turnNumber,

@@ -4,7 +4,8 @@ An online multiplayer island trading and building game for **2–6 players**. Co
 
 - Real-time online play: create a room and share the link or the 5-letter code.
 - 2–6 players. With 5–6 players you get a **large 30-tile island**, a bigger bank (24 of each resource) and a bigger dev-card deck.
-- Custom settings: points to win, island size, and the Raider discard limit.
+- Custom settings: points to win, island size, the Raider discard limit, and the special building phase.
+- **Special building phase** (on by default with 5–6 players): after each turn, every other player in order may build or buy development cards before the next player rolls. Trading and playing cards aren't allowed then. Players who can't afford anything, or are offline, are skipped automatically.
 - Full rules: setup in snake order, dice production, the Raider on a 7 (discard, move, steal), harbours (3:1 and 2:1), bank trades, player-to-player trade offers, development cards (Knight, Road Building, Year of Plenty, Monopoly, Victory Point), Longest Road and Largest Army.
 - Works on phones, tablets and desktops, and can be installed as an app ("Add to Home Screen" / "Install app").
 - Refreshing or reconnecting keeps your seat.
