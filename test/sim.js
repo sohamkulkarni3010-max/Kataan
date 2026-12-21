@@ -146,3 +146,97 @@ const avg = (k) => (results.reduce((s, r) => s + r[k], 0) / results.length).toFi
 console.log(`Played ${results.length} full games OK. avg turns ${avg('turns')}, trades ${avg('trades')}, devs ${avg('devPlayed')}, cities ${avg('cities')}, 7s ${avg('sevens')}`);
 console.log(`Special-build purchases: ${results.reduce((s, r) => s + r.sbBuilds, 0)} across ${results.filter((r) => r.sbBuilds).length} games`);
 console.log(`Longest road awarded in ${results.filter((r) => r.roadHolder).length}, largest army in ${results.filter((r) => r.armyHolder).length} games`);
+
+// ---------------------------------------------------------------- balanced dice
+{
+  const sd = (kind) => { // how far 72-roll games stray from the expected counts
+    let err = 0, triples = 0; const totals = Array(13).fill(0), N = 1500;
+    for (let k = 0; k < N; k++) {
+      const g = new Game('DICE'); g.settings.dice = kind;
+      const c = Array(13).fill(0); let a = 0, b = 0;
+      for (let i = 0; i < 72; i++) { const [x, y] = g.rollDice(), t = x + y; c[t]++; totals[t]++; if (t === a && a === b) triples++; b = a; a = t; }
+      for (let t = 2; t <= 12; t++) err += Math.abs(c[t] - 2 * (6 - Math.abs(7 - t)));
+    }
+    return { err: err / N, triples, share: totals.map((x) => x / (72 * N)) };
+  };
+  const bal = sd('balanced'), rnd = sd('random');
+  assert.strictEqual(bal.triples, 0, 'same total three times in a row');
+  assert(bal.err < rnd.err * 0.6, 'balanced dice are not more even than random dice');
+  for (let t = 2; t <= 12; t++) assert(Math.abs(bal.share[t] - (6 - Math.abs(7 - t)) / 36) < 0.006, `biased total ${t}: ${bal.share[t]}`);
+  console.log(`Dice: average distance from expected counts over 72 rolls ${bal.err.toFixed(1)} (balanced) vs ${rnd.err.toFixed(1)} (random); 7s ${(100 * bal.share[7]).toFixed(1)}%`);
+}
+
+// ---------------------------------------------------------------- bots and the move timer
+function room(humans, bots, settings = {}) {
+  const g = new Game('BOTS');
+  for (let i = 0; i < humans; i++) g.addPlayer('human-' + i + '-xxxx', 'H' + i);
+  const host = g.players[0];
+  g.act(host.key, { type: 'settings', settings });
+  for (let i = 0; i < bots; i++) g.act(host.key, { type: 'addBot' });
+  g.act(host.key, { type: 'start' });
+  return g;
+}
+const next = (g) => { const d = g.nextDue(); assert(d, 'nothing scheduled'); assert(g.tick(d.at)); return d; };
+{
+  let turns = 0, done = 0;
+  for (let k = 0; k < 24; k++) { // one absent person plus bots: must play itself to the end
+    const g = room(1, 1 + (k % 5));
+    let n = 0;
+    while (g.phase !== 'ended' && n++ < 15000) { next(g); conserve(g); }
+    assert.strictEqual(g.phase, 'ended', 'bot game did not finish');
+    assert(!g.botErrors, 'bot tried an illegal move');
+    turns += g.turnNumber; done++;
+  }
+  console.log(`Bots finished ${done} games on their own, avg ${(turns / done).toFixed(0)} turns`);
+}
+{
+  for (const t of [30, 60]) { // the clock runs for the chosen time, then the bot moves
+    const g = room(3, 0, { turnTimer: t });
+    const p = g.actor(), start = g.stepAt;
+    assert.strictEqual(g.nextDue().at, start + t * 1000);
+    assert(!g.tick(start + t * 1000 - 1), 'moved before time was up');
+    assert(g.viewFor(p.key).clock.ms > (t - 2) * 1000);
+    assert(g.tick(start + t * 1000));
+    assert.strictEqual(g.subphase, 'road'); // the bot placed the settlement...
+    assert.strictEqual(next(g).kind, 'bot'); // ...and finishes the turn
+    assert(g.actor() !== p && !p.away);
+    assert.strictEqual(g.nextDue().kind, 'timeout', 'next player should get a normal clock');
+  }
+  const g = room(2, 0, { turnTimer: 30 });
+  while (!g.players.every((p) => p.away)) next(g); // nobody plays: both marked away after two misses
+  const [a] = g.players;
+  g.act(a.key, { type: 'back' });
+  assert(!a.away && !g.autoPlaying(a) && a.missed === 0, 'coming back did not work');
+  g.playerDisconnected(a.key, true); assert(g.botRuns(a), 'bot did not cover for a player who left');
+  g.players[1].connected = false; assert.strictEqual(g.nextDue(), null, 'game should pause with nobody connected');
+  g.playerConnected(a.key); assert(!a.left && g.nextDue());
+}
+{ // no timer: connected players are never rushed, dropped ones get a minute
+  const g = room(2, 0, { turnTimer: 0 });
+  assert.strictEqual(g.nextDue(), null);
+  const p = g.actor(); g.playerDisconnected(p.key);
+  assert(g.nextDue().at >= p.droppedAt + 60000);
+}
+{ // offers, chat and refused moves don't restart the clock; real moves do
+  const g = room(2, 1, { turnTimer: 60 });
+  let guard = 0;
+  while (!(g.subphase === 'actions' && !g.actor().isBot) && guard++ < 500) { for (const p of g.players) g.takeOver(p); next(g); }
+  const p = g.actor(); g.takeOver(p); g.bank.wool--; p.resources.wool++;
+  g.stepAt -= 20000; const t0 = g.stepAt;
+  g.act(p.key, { type: 'chat', text: 'hi' });
+  g.act(p.key, { type: 'offer', give: { wool: 1 }, get: { stone: 1 } });
+  assert(!tryAct(g, p.key, { type: 'roll' }));
+  assert.strictEqual(g.stepAt, t0, 'clock restarted without a move');
+  assert.strictEqual(g.nextDue().kind, 'respond'); next(g);
+  assert(Object.keys(g.tradeOffer.responses).length === 1);
+  g.act(p.key, { type: 'endTurn' }); assert(g.stepAt > t0);
+}
+{ // only the host manages bots, and bots don't keep the host seat
+  const g = new Game('L'); g.addPlayer('human-0-xxxx', 'A'); g.addPlayer('human-1-xxxx', 'B');
+  assert(!tryAct(g, 'human-1-xxxx', { type: 'addBot' }));
+  g.act('human-0-xxxx', { type: 'addBot' }); const b = g.players[2];
+  assert(!tryAct(g, 'human-0-xxxx', { type: 'removeBot', id: g.players[1].id }));
+  g.removePlayer('human-0-xxxx'); assert.strictEqual(g.hostId, g.byKey('human-1-xxxx').id);
+  g.act('human-1-xxxx', { type: 'removeBot', id: b.id }); assert.strictEqual(g.players.length, 1);
+}
+console.log('Timer, away and bot-seat checks OK');

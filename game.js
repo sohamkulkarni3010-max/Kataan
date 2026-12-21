@@ -1,6 +1,9 @@
 'use strict';
 // Hexhaven – authoritative game engine. All rules are enforced here.
 
+const { randomInt } = require('crypto');
+const bot = require('./bot');
+
 const RES = ['timber', 'clay', 'wool', 'grain', 'stone'];
 const TERRAIN_RES = { forest: 'timber', hills: 'clay', pasture: 'wool', fields: 'grain', mountains: 'stone', desert: null };
 const COSTS = {
@@ -129,7 +132,18 @@ function generateBoard(large) {
 
 // ---------------------------------------------------------------- game
 const ACTIONS = new Set(['chat', 'settings', 'color', 'start', 'build', 'roll', 'discard', 'moveRobber', 'steal',
-  'buyDev', 'playDev', 'endRoadBuilding', 'passBuild', 'bankTrade', 'offer', 'respond', 'acceptOffer', 'cancelOffer', 'endTurn']);
+  'buyDev', 'playDev', 'endRoadBuilding', 'passBuild', 'bankTrade', 'offer', 'respond', 'acceptOffer', 'cancelOffer', 'endTurn',
+  'addBot', 'removeBot', 'back']);
+const LOBBY_ONLY = new Set(['settings', 'color', 'start', 'addBot', 'removeBot']);
+// These don't count as making a move, so they don't restart the move clock.
+const NOT_A_MOVE = new Set(['chat', 'offer', 'respond', 'cancelOffer', 'back']);
+
+const TIMERS = [0, 30, 60, 90, 120]; // seconds per move; 0 = no timer
+const BOT_NAMES = ['Pine', 'Fern', 'Gull', 'Ember', 'Reed', 'Moss'];
+const BOT_DELAY = 1100;       // pause between bot moves, so people can follow along
+const BUILD_WINDOW = 30;      // longest wait for someone in the special building phase
+const OFFLINE_GRACE = 15000;  // a dropped player gets this long to reconnect before the bot steps in
+const OFFLINE_GRACE_NO_TIMER = 60000;
 
 class Game {
   constructor(code) {
@@ -137,7 +151,11 @@ class Game {
     this.phase = 'lobby';
     this.players = [];
     this.hostId = null;
-    this.settings = { vpToWin: 10, boardSize: 'auto', discardLimit: 7, specialBuild: 'auto' };
+    this.settings = { vpToWin: 10, boardSize: 'auto', discardLimit: 7, specialBuild: 'auto', turnTimer: 60, dice: 'balanced' };
+    this.diceDeck = [];       // balanced dice: the rolls still to come
+    this.lastSums = [];
+    this.stepAt = Date.now(); // when the current move started
+    this.autoKey = null;      // the turn a bot is finishing for someone who ran out of time
     this.log = [];
     this.chat = [];
     this.lastActivity = Date.now();
@@ -146,18 +164,19 @@ class Game {
   // ---------- players
   byKey(key) { return this.players.find((p) => p.key === key); }
   byId(id) { return this.players.find((p) => p.id === id); }
-  addPlayer(key, name) {
+  addPlayer(key, name, isBot = false) {
     if (this.phase !== 'lobby') fail('That game has already started');
     if (this.players.length >= 6) fail('Room is full (6 players max)');
     name = String(name || '').trim().slice(0, 16) || `Player ${this.players.length + 1}`;
     const used = new Set(this.players.map((p) => p.color));
     const p = {
       key, id: 'p' + Math.random().toString(36).slice(2, 9), name, color: COLORS.find((c) => !used.has(c)),
+      isBot, away: false, left: false, missed: 0, droppedAt: 0,
       connected: true, resources: emptyRes(), devCards: [], knights: 0,
       roadsLeft: 15, settlementsLeft: 5, citiesLeft: 4, playedDevThisTurn: false,
     };
     this.players.push(p);
-    if (!this.hostId) this.hostId = p.id;
+    if (!this.hostId && !isBot) this.hostId = p.id;
     this.addLog(`${p.name} joined the room`);
     return p;
   }
@@ -165,7 +184,7 @@ class Game {
     const p = this.byKey(key);
     if (!p || this.phase !== 'lobby') return;
     this.players = this.players.filter((x) => x !== p);
-    if (this.hostId === p.id) this.hostId = this.players[0] ? this.players[0].id : null;
+    if (this.hostId === p.id) { const next = this.players.find((q) => !q.isBot); this.hostId = next ? next.id : null; }
     this.addLog(`${p.name} left the room`);
   }
   addLog(text) { this.log.push({ t: Date.now(), text }); if (this.log.length > 200) this.log.shift(); }
@@ -176,13 +195,17 @@ class Game {
   requireSub(...subs) { if (!subs.includes(this.subphase)) fail('You cannot do that right now'); }
   requireMain() { if (this.phase !== 'main') fail('You cannot do that right now'); }
 
-  act(key, a) {
+  act(key, a, byBot = false) {
     const p = this.byKey(key);
     if (!p) fail('You are not in this game');
     if (!a || typeof a.type !== 'string' || !ACTIONS.has(a.type)) fail('Unknown action');
     if (this.phase === 'ended' && a.type !== 'chat') fail('The game is over');
-    this.lastActivity = Date.now();
+    if (LOBBY_ONLY.has(a.type) && this.phase !== 'lobby') fail('Game already started');
+    if (!byBot) this.lastActivity = Date.now();
+    const sub = this.subphase;
     this['do_' + a.type](p, a);
+    if (!byBot && a.type !== 'chat') this.takeOver(p);
+    if (a.type === 'start' || (!NOT_A_MOVE.has(a.type) && !(sub === 'discard' && this.subphase === 'discard'))) this.stepAt = Date.now();
     this.checkWin();
   }
 
@@ -209,10 +232,29 @@ class Game {
       if (!Number.isInteger(s.discardLimit) || s.discardLimit < 5 || s.discardLimit > 15) fail('Discard limit must be 5–15');
       this.settings.discardLimit = s.discardLimit;
     }
+    if (s.turnTimer !== undefined) {
+      if (!TIMERS.includes(s.turnTimer)) fail('Bad timer setting');
+      this.settings.turnTimer = s.turnTimer;
+    }
+    if (s.dice !== undefined) {
+      if (!['balanced', 'random'].includes(s.dice)) fail('Bad dice setting');
+      this.settings.dice = s.dice;
+    }
     if (s.specialBuild !== undefined) {
       if (!['auto', 'on', 'off'].includes(s.specialBuild)) fail('Bad special building setting');
       this.settings.specialBuild = s.specialBuild;
     }
+  }
+  do_addBot(p) {
+    if (p.id !== this.hostId) fail('Only the host can add bots');
+    const name = BOT_NAMES.find((n) => !this.players.some((q) => q.name === n));
+    this.addPlayer('bot:' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2), name, true);
+  }
+  do_removeBot(p, a) {
+    if (p.id !== this.hostId) fail('Only the host can remove bots');
+    const b = this.byId(a.id);
+    if (!b || !b.isBot) fail('That is not a bot');
+    this.removePlayer(b.key);
   }
   do_color(p, a) {
     if (this.phase !== 'lobby') fail('Game already started');
@@ -442,8 +484,7 @@ class Game {
   // ---------- dice, robber
   do_roll(p) {
     this.requireMain(); this.requireTurn(p); this.requireSub('roll');
-    const d1 = 1 + Math.floor(Math.random() * 6), d2 = 1 + Math.floor(Math.random() * 6);
-    this.dice = [d1, d2];
+    const [d1, d2] = this.dice = this.rollDice();
     const sum = d1 + d2;
     this.addLog(`🎲 ${p.name} rolled ${sum}`);
     if (sum === 7) {
@@ -460,6 +501,20 @@ class Game {
       this.produce(sum);
       this.subphase = 'actions';
     }
+  }
+  // Balanced dice draw from a shuffled deck holding each of the 36 dice combinations once, so every number
+  // comes up about as often as it should. A repeat of the last total is made less likely, and the same
+  // total never comes three times in a row. The deck is refilled with a third left, so nobody can count it out.
+  rollDice() {
+    if (this.settings.dice === 'random') return [randomInt(1, 7), randomInt(1, 7)];
+    if (this.diceDeck.length <= 12) for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) this.diceDeck.push([a, b]);
+    const [x, y] = this.lastSums;
+    const weight = (d) => { const sum = d[0] + d[1]; return sum !== x ? 10 : x === y ? 0 : 4; };
+    let n = randomInt(this.diceDeck.reduce((t, d) => t + weight(d), 0));
+    const i = this.diceDeck.findIndex((d) => (n -= weight(d)) < 0);
+    const [d] = this.diceDeck.splice(i, 1);
+    this.lastSums = [d[0] + d[1], x];
+    return d;
   }
   produce(sum) {
     const gains = {};
@@ -613,7 +668,7 @@ class Game {
     const give = parseRes(a.give), get = parseRes(a.get);
     if (!total(give) || !total(get)) fail('Both sides of a trade need at least one card');
     if (!hasRes(p.resources, give)) fail('You do not have what you are offering');
-    this.tradeOffer = { id: Math.random().toString(36).slice(2, 8), from: p.id, give, get, responses: {} };
+    this.tradeOffer = { id: Math.random().toString(36).slice(2, 8), at: Date.now(), from: p.id, give, get, responses: {} };
     this.addLog(`${p.name} offers ${resText(give)} for ${resText(get)}`);
   }
   do_respond(p, a) {
@@ -676,7 +731,7 @@ class Game {
   sbAdvance() {
     while (this.sbIdx < this.sbOrder.length) {
       const q = this.players[this.sbOrder[this.sbIdx]];
-      if (q.connected && this.canBuildAnything(q)) return;
+      if ((q.connected || this.botRuns(q)) && this.canBuildAnything(q)) return;
       this.sbIdx++;
     }
     this.nextTurn();
@@ -690,11 +745,111 @@ class Game {
     this.sbAdvance();
   }
   // Called by the server when a player's last connection drops.
-  playerDisconnected(key) {
+  playerDisconnected(key, left = false) {
     const p = this.byKey(key);
     if (!p) return;
     p.connected = false;
-    if (this.phase === 'main' && this.subphase === 'specialBuild' && this.actor() === p) { this.sbIdx++; this.sbAdvance(); }
+    p.left = left;
+    p.droppedAt = Date.now();
+    if (this.phase === 'main' && this.subphase === 'specialBuild' && this.actor() === p) { this.sbIdx++; this.sbAdvance(); this.stepAt = Date.now(); }
+  }
+  playerConnected(key) {
+    const p = this.byKey(key);
+    if (!p) return;
+    if (!this.hasHumans()) this.stepAt = Date.now(); // the game was paused while everyone was gone
+    if (p.left || p.away) this.takeOver(p);
+    p.connected = true;
+  }
+
+  // ---------- move clock and bots
+  hasHumans() { return this.players.some((p) => !p.isBot && p.connected); }
+  botRuns(p) { return p.isBot || p.left || p.away; }
+  turnKey() { return [this.phase, this.turnNumber, this.setupStep, this.subphase === 'specialBuild' ? 'b' + this.sbIdx : ''].join(':'); }
+  autoPlaying(p) { return this.botRuns(p) || (this.autoKey === this.turnKey() && this.actor() === p); }
+  // The player is back in charge of their own seat.
+  takeOver(p) {
+    if (this.phase !== 'lobby' && this.phase !== 'ended') {
+      const waiting = this.waitingOn().includes(p);
+      if (waiting && this.autoPlaying(p)) this.stepAt = Date.now();
+      if (this.actor() === p) this.autoKey = null;
+      if (p.away || p.left) this.addLog(`${p.name} is back`);
+    }
+    p.away = false; p.left = false; p.missed = 0;
+  }
+  do_back() {}
+  waitingOn() {
+    if (this.phase !== 'setup' && this.phase !== 'main') return [];
+    if (this.subphase === 'discard') return Object.keys(this.pendingDiscards).map((id) => this.byId(id));
+    return [this.actor()];
+  }
+  // How long player p has for this move, in ms (null = no limit).
+  moveLimit() {
+    const t = this.settings.turnTimer;
+    if (!t) return null;
+    return 1000 * (this.subphase === 'specialBuild' ? Math.min(t, BUILD_WINDOW) : t);
+  }
+  deadline(p) {
+    const limit = this.moveLimit();
+    const at = limit === null ? Infinity : this.stepAt + limit;
+    if (p.connected) return at;
+    return Math.min(at, Math.max(this.stepAt, p.droppedAt) + (limit === null ? OFFLINE_GRACE_NO_TIMER : OFFLINE_GRACE));
+  }
+  // The next thing that happens by itself: a bot move, a bot's answer to an offer, or someone's time running out.
+  // The game pauses while no person is connected.
+  nextDue() {
+    if (!this.hasHumans()) return null;
+    let due = null;
+    const add = (at, kind, p) => { if (at !== Infinity && (!due || at < due.at)) due = { at, kind, p }; };
+    for (const p of this.waitingOn()) {
+      if (this.autoPlaying(p)) add(this.stepAt + BOT_DELAY, 'bot', p); else add(this.deadline(p), 'timeout', p);
+    }
+    const o = this.tradeOffer;
+    if (o && this.phase === 'main') this.players.forEach((q, i) => {
+      if (q.id !== o.from && !o.responses[q.id] && this.botRuns(q)) add(o.at + 700 + i * 250, 'respond', q);
+    });
+    return due;
+  }
+  // Runs the next due event. Returns true if something happened.
+  tick(now = Date.now()) {
+    const due = this.nextDue();
+    if (!due || due.at > now) return false;
+    const { p, kind } = due;
+    if (kind === 'respond') {
+      const o = this.tradeOffer;
+      // Bots weigh the offer; for a person who is away, never give their cards to someone else.
+      this.act(p.key, { type: 'respond', offerId: o.id, accept: p.isBot && bot.wantsTrade(this, p, o, COSTS) }, true);
+      return true;
+    }
+    if (kind === 'timeout') {
+      if (this.subphase === 'specialBuild') { // building here is optional, so just move on
+        this.addLog(`⏱️ ${p.name} skipped building`);
+        this.act(p.key, { type: 'passBuild' }, true);
+        return true;
+      }
+      p.missed++;
+      if (p.missed >= 2 || !p.connected) { p.away = true; this.addLog(`🤖 ${p.name} is away – a bot is playing for them`); }
+      else {
+        this.addLog(`⏱️ ${p.name} ran out of time – the bot is playing this turn`);
+        if (this.actor() === p) this.autoKey = this.turnKey();
+      }
+    }
+    this.botMove(p);
+    return true;
+  }
+  botMove(p) {
+    try { this.act(p.key, bot.choose(this, p, COSTS), true); } catch (e) {
+      if (!(e instanceof GameError)) throw e;
+      this.botErrors = (this.botErrors || 0) + 1;
+      this.act(p.key, bot.safeMove(this, p, COSTS), true);
+    }
+  }
+  clockView(me) {
+    const w = this.waitingOn();
+    const p = w.includes(me) ? me : w[0];
+    if (!p || !this.hasHumans() || this.autoPlaying(p)) return null;
+    const at = this.deadline(p);
+    if (at === Infinity) return null;
+    return { ms: Math.max(0, at - Date.now()), total: this.moveLimit() || OFFLINE_GRACE_NO_TIMER };
   }
 
   // ---------- views
@@ -727,8 +882,8 @@ class Game {
       you: me ? me.id : null,
       log: this.log.slice(-80), chat: this.chat.slice(-80),
       players: this.players.map((p) => {
-        const o = { id: p.id, name: p.name, color: p.color, connected: p.connected };
-        if (started) Object.assign(o, {
+        const o = { id: p.id, name: p.name, color: p.color, connected: p.connected, isBot: p.isBot };
+        if (started) Object.assign(o, { auto: this.phase !== 'ended' && this.autoPlaying(p),
           resCount: total(p.resources), devCount: p.devCards.length, knights: p.knights,
           roadsLeft: p.roadsLeft, settlementsLeft: p.settlementsLeft, citiesLeft: p.citiesLeft,
           vp: this.vp(p, p === me || reveal), roadLen: this.roadLens[p.id] || 0,
@@ -746,7 +901,7 @@ class Game {
       tradeOffer: this.tradeOffer, pendingDiscards: this.pendingDiscards, stealFrom: this.stealFrom,
       freeRoads: this.freeRoads, winner: this.winner, turnNumber: this.turnNumber,
       setupRound: this.phase === 'setup' ? (this.setupStep < this.players.length ? 1 : 2) : null,
-      costs: COSTS,
+      costs: COSTS, clock: this.clockView(me),
     });
     if (me) {
       view.me = {
@@ -762,4 +917,4 @@ class Game {
   }
 }
 
-module.exports = { Game, GameError, generateBoard, RES, COSTS, COLORS, DEV_NAMES };
+module.exports = { Game, GameError, generateBoard, RES, COSTS, COLORS, DEV_NAMES, TIMERS };

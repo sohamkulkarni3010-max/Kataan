@@ -68,6 +68,7 @@ $('leaveBtn').onclick = leaveRoom;
 $('leaveGameBtn').onclick = () => { if (S && S.phase === 'ended') leaveRoom(); else if (confirm('Leave this game? You can rejoin with the room link while it is still running.')) leaveRoom(); };
 $('copyBtn').onclick = () => { navigator.clipboard?.writeText($('shareLink').value); toast('Link copied!'); };
 $('startBtn').onclick = () => act('start');
+$('addBotBtn').onclick = () => act('addBot');
 $('chatForm').onsubmit = (e) => { e.preventDefault(); const text = $('chatInput').value.trim(); if (text) act('chat', { text }); $('chatInput').value = ''; };
 document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; renderFeeds(); }));
 
@@ -77,7 +78,31 @@ socket.on('connect', () => {
   if (code && name) socket.emit('join', { code, name, key }, (r) => { if (!r.error) enterRoom(code); else if (room) toast(r.error); });
 });
 socket.on('disconnect', () => toast('Connection lost – reconnecting…'));
-socket.on('state', (s) => { S = s; render(); });
+socket.on('state', (s) => {
+  const wasMine = S && waitingOnMe();
+  S = s;
+  clockEnd = s.clock ? performance.now() + s.clock.ms : null;
+  render();
+  if (!wasMine && waitingOnMe() && s.clock && document.hidden) document.title = '⏰ Your move – Hexhaven';
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = 'Hexhaven'; });
+
+// ---------------------------------------------------------------- move timer
+let clockEnd = null;
+const waitingOnMe = () => S && (S.phase === 'setup' || S.phase === 'main')
+  && (S.subphase === 'discard' ? !!S.pendingDiscards[S.you] : S.subphase === 'specialBuild' ? S.builderId === S.you : S.currentId === S.you);
+function tickClock() {
+  const left = clockEnd === null || !S || !S.clock ? null : Math.max(0, clockEnd - performance.now());
+  const sec = left === null ? 0 : Math.ceil(left / 1000);
+  document.querySelectorAll('.clock').forEach((el) => {
+    el.classList.toggle('hidden', left === null);
+    if (left === null) return;
+    el.textContent = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`;
+    el.classList.toggle('low', sec <= 10);
+    el.style.setProperty('--left', left / S.clock.total);
+  });
+}
+setInterval(tickClock, 200);
 
 function show(id) { ['home', 'lobby', 'game'].forEach((x) => $(x).classList.toggle('hidden', x !== id)); }
 const me = () => S && S.players.find((p) => p.id === S.you);
@@ -147,14 +172,19 @@ function renderLobby() {
   $('shareLink').value = `${location.origin}${location.pathname}?room=${S.code}`;
   $('lobbyCount').textContent = `(${S.players.length}/6)`;
   $('lobbyPlayers').innerHTML = S.players.map((p) =>
-    `<li><span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span><b>${esc(p.name)}</b>${p.id === S.hostId ? ' <span class="badge">host</span>' : ''}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}</li>`).join('');
+    `<li><span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span><b>${esc(p.name)}</b>${p.id === S.hostId ? ' <span class="badge">host</span>' : ''}${p.isBot ? ' <span class="badge bot">🤖 bot</span>' : ''}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.isBot && S.hostId === S.you ? `<button class="small ghost rmbot" data-rmbot="${p.id}" title="Remove this bot">✕</button>` : ''}</li>`).join('');
+  $('lobbyPlayers').querySelectorAll('[data-rmbot]').forEach((b) => (b.onclick = () => act('removeBot', { id: b.dataset.rmbot })));
+  $('addBotBtn').classList.toggle('hidden', S.hostId !== S.you || S.players.length >= 6);
   const mine = me();
   const taken = new Set(S.players.filter((p) => p.id !== S.you).map((p) => p.color));
   $('colorPick').innerHTML = '<span class="muted small">Your colour</span>' + S.colors.map((c) =>
     `<button style="background:${c}" class="${mine && mine.color === c ? 'mine' : ''}" ${taken.has(c) ? 'disabled' : ''} data-color="${c}" title="Pick colour"></button>`).join('');
   $('colorPick').querySelectorAll('button').forEach((b) => (b.onclick = () => act('color', { color: b.dataset.color })));
   const host = S.hostId === S.you, st = S.settings, dis = host ? '' : 'disabled';
+  const opts = (cur, list) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
   $('lobbySettings').innerHTML = `
+    <span title="When time runs out, a bot plays the move">Time per move</span><select id="setTimer" ${dis}>${opts(st.turnTimer, [[30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [0, 'No limit']])}</select>
+    <span title="Balanced dice follow the expected odds closely and avoid repeats">Dice</span><select id="setDice" ${dis}>${opts(st.dice, [['balanced', 'Balanced'], ['random', 'Fully random']])}</select>
     <span>Points to win</span><select id="setVp" ${dis}>${[6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((n) => `<option ${n === st.vpToWin ? 'selected' : ''}>${n}</option>`).join('')}</select>
     <span>Island size</span><select id="setBoard" ${dis}>
       <option value="auto" ${st.boardSize === 'auto' ? 'selected' : ''}>Auto (large for 5–6)</option>
@@ -166,6 +196,8 @@ function renderLobby() {
       <option value="on" ${st.specialBuild === 'on' ? 'selected' : ''}>Always on</option>
       <option value="off" ${st.specialBuild === 'off' ? 'selected' : ''}>Off</option></select>`;
   if (host) {
+    $('setTimer').onchange = (e) => act('settings', { settings: { turnTimer: +e.target.value } });
+    $('setDice').onchange = (e) => act('settings', { settings: { dice: e.target.value } });
     $('setVp').onchange = (e) => act('settings', { settings: { vpToWin: +e.target.value } });
     $('setBoard').onchange = (e) => act('settings', { settings: { boardSize: e.target.value } });
     $('setDiscard').onchange = (e) => act('settings', { settings: { discardLimit: +e.target.value } });
@@ -173,7 +205,7 @@ function renderLobby() {
   }
   $('startBtn').classList.toggle('hidden', !host);
   $('startBtn').disabled = S.players.length < 2;
-  $('lobbyHint').textContent = host ? (S.players.length < 2 ? 'Waiting for at least one more player…' : 'Start whenever everyone is in.') : 'Waiting for the host to start the game…';
+  $('lobbyHint').textContent = host ? (S.players.length < 2 ? 'Invite a friend or add a bot to start.' : 'Start whenever everyone is in.') : 'Waiting for the host to start the game…';
 }
 
 function syncMode() {
@@ -202,10 +234,11 @@ function renderBanner() {
   else if (mine) txt = mode ? `Click a glowing spot to build a ${mode}` : 'Build, trade, then end your turn';
   else txt = `${esc(cur.name)}'s turn`;
   const who = S.phase === 'ended' ? null : (S.subphase === 'specialBuild' ? pById(S.builderId) : cur);
-  $('banner').innerHTML = (who ? `<span class="dot" style="background:${who.color}"></span>` : '') + txt;
+  $('banner').innerHTML = (who ? `<span class="dot" style="background:${who.color}"></span>` : '') + `<span>${txt}</span><span class="clock hidden"></span>`;
+  tickClock();
   $('banner').classList.toggle('mine', S.subphase === 'specialBuild' ? myBuild() : mine && S.phase !== 'ended');
   $('sideCode').textContent = S.code;
-  $('sideGoal').textContent = `First to ${S.settings.vpToWin} points${S.sbEnabled ? ' · special building on' : ''}`;
+  $('sideGoal').textContent = `First to ${S.settings.vpToWin} points${S.sbEnabled ? ' · special building on' : ''}${S.settings.turnTimer ? ` · ${S.settings.turnTimer}s per move` : ''}`;
   $('leaveGameBtn').textContent = S.phase === 'ended' ? 'Back to menu' : 'Leave';
 }
 
@@ -216,7 +249,7 @@ function renderPlayers() {
     const badges = (S.longestRoad.pid === p.id ? '<span class="badge" title="Longest Road +2">🛣️ Longest road</span>' : '') + (S.largestArmy.pid === p.id ? '<span class="badge" title="Largest Army +2">⚔️ Largest army</span>' : '');
     h += `<div class="pcard ${active ? 'active' : ''} ${p.connected ? '' : 'off'}" style="--pc:${p.color}">
       <span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span>
-      <div class="pinfo"><div class="pname">${esc(p.name)}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.connected ? '' : ' <span class="offline">offline</span>'}</div>
+      <div class="pinfo"><div class="pname">${esc(p.name)}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.connected ? '' : ' <span class="offline">offline</span>'}${p.isBot ? ' <span class="badge bot">🤖 bot</span>' : ''}${p.auto && !p.isBot ? ' <span class="badge bot" title="A bot is playing this seat for now">🤖 bot playing</span>' : ''}</div>
         <div class="pstats"><span title="Resource cards">🃏 ${p.resCount}</span><span title="Development cards">📜 ${p.devCount}</span><span title="Knights played">⚔️ ${p.knights}</span><span title="Longest road length">🛣️ ${p.roadLen}</span></div>
         ${badges ? `<div class="pbadges">${badges}</div>` : ''}</div>
       <div class="pvp" title="Victory points"><b>${p.vp}</b><small>${p.id === S.you || S.phase === 'ended' ? 'VP' : 'VP+'}</small></div></div>`;
@@ -256,7 +289,8 @@ function renderDock() {
   }
   let t = '';
   if (S.dice) t += `<div class="dice">${dieFace(S.dice[0], false)}${dieFace(S.dice[1], true)}</div>`;
-  if (mine && main && S.subphase === 'roll') t += '<button class="primary big" data-a="roll">🎲 Roll</button>';
+  if (m.auto) t += '<button class="primary" data-a="back">🤖 Take over</button>';
+  else if (mine && main && S.subphase === 'roll') t += '<button class="primary big" data-a="roll">🎲 Roll</button>';
   else if (mine && S.subphase === 'roadBuilding') t += '<button class="big" data-a="endRoadBuilding">Skip roads</button>';
   else if (acts) t += '<button class="primary big" data-a="endTurn">End turn</button>';
   else if (myBuild()) t += '<button class="primary big" data-a="passBuild">Done building</button>';
@@ -352,9 +386,11 @@ function tradeModal() {
 
 function renderModal() {
   const box = $('modal'), body = $('modalBody');
-  const need = S.pendingDiscards && S.pendingDiscards[S.you];
+  const botActs = !!(me() && me().auto); // a bot is making this choice for you right now
+  const need = !botActs && S.pendingDiscards && S.pendingDiscards[S.you];
   let h = null;
   if (ui.modal && ui.modal.kind === 'trade' && !(myTurn() && S.phase === 'main' && S.subphase === 'actions')) ui.modal = null;
+  if (ui.modal && (!myTurn() || botActs)) ui.modal = null; // the turn moved on (for example, time ran out)
   if (S.phase === 'ended') {
     if (!ui.dismissedWin) {
       const w = pById(S.winner);
@@ -371,7 +407,7 @@ function renderModal() {
       <span class="lbl">You have</span>${RES.map((r) => `<span class="muted">${S.me.resources[r]}</span>`).join('')}
       <span class="lbl">Discard</span>${RES.map((r) => `<div class="step"><button data-dstep="${r}:1">▲</button><b>${ui.discard[r] || 0}</b><button data-dstep="${r}:-1">▼</button></div>`).join('')}</div>
       <button class="primary" data-m="discard" ${sel === need ? '' : 'disabled'}>Discard (${sel}/${need})</button>`;
-  } else if (S.subphase === 'steal' && myTurn()) {
+  } else if (S.subphase === 'steal' && myTurn() && !botActs) {
     h = `<h3>Steal a card from…</h3><div class="pickrow">${S.stealFrom.map((id) => { const p = pById(id); return `<button data-steal="${id}"><span class="avatar xs" style="background:${p.color}">${esc(p.name[0])}</span> ${esc(p.name)} (${p.resCount})</button>`; }).join('')}</div>`;
   } else if (ui.modal && ui.modal.kind === 'yop') {
     const picks = ui.modal.picks;
@@ -381,8 +417,10 @@ function renderModal() {
   } else if (ui.modal && ui.modal.kind === 'mono') {
     h = `<h3>💰 Monopoly – which resource?</h3><div class="pickrow">${RES.map((r) => `<button data-mono="${r}">${RI[r].icon}<br>${RI[r].name}</button>`).join('')}</div><button data-m="cancel">Cancel</button>`;
   } else if (ui.modal && ui.modal.kind === 'trade') h = tradeModal();
+  if (h && S.phase !== 'ended') h = '<span class="clock modalclock hidden" title="Time left"></span>' + h;
   box.classList.toggle('hidden', !h);
   body.innerHTML = h || '';
+  tickClock();
 }
 
 $('modal').addEventListener('click', (e) => { if (e.target === $('modal') && ui.modal) { ui.modal = null; renderModal(); } });

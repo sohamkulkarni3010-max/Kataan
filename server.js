@@ -29,6 +29,18 @@ async function broadcast(game) {
   for (const s of sockets) s.emit('state', game.viewFor(s.data.key));
 }
 
+// Sets one timer per game for the next bot move or the moment someone's time runs out.
+function schedule(game) {
+  clearTimeout(game.timer);
+  const due = game.nextDue();
+  if (!due) return;
+  game.timer = setTimeout(() => {
+    try { if (game.tick()) return changed(game); } catch (e) { console.error('Bot error in', game.code, e); return; }
+    schedule(game);
+  }, Math.max(20, due.at - Date.now()));
+}
+function changed(game) { schedule(game); broadcast(game).catch((e) => console.error(e)); }
+
 function errMsg(e) {
   if (e instanceof GameError) return e.message;
   console.error(e);
@@ -39,8 +51,7 @@ function attach(socket, game, key) {
   socket.data.key = key;
   socket.data.code = game.code;
   socket.join(game.code);
-  const p = game.byKey(key);
-  if (p) p.connected = true;
+  game.playerConnected(key);
 }
 
 io.on('connection', (socket) => {
@@ -52,7 +63,7 @@ io.on('connection', (socket) => {
       game.addPlayer(key, name);
       attach(socket, game, key);
       cb({ ok: true, code: game.code });
-      broadcast(game);
+      changed(game);
     } catch (e) { cb({ error: errMsg(e) }); }
   });
 
@@ -66,7 +77,7 @@ io.on('connection', (socket) => {
       if (!game.byKey(key)) game.addPlayer(key, name);
       attach(socket, game, key);
       cb({ ok: true, code });
-      broadcast(game);
+      changed(game);
     } catch (e) { cb({ error: errMsg(e) }); }
   });
 
@@ -75,8 +86,8 @@ io.on('connection', (socket) => {
     if (game) {
       socket.leave(game.code);
       if (game.phase === 'lobby') game.removePlayer(socket.data.key);
-      else game.playerDisconnected(socket.data.key);
-      broadcast(game);
+      else game.playerDisconnected(socket.data.key, true);
+      changed(game);
     }
     socket.data.code = null;
     cb({ ok: true });
@@ -88,7 +99,7 @@ io.on('connection', (socket) => {
     try {
       game.act(socket.data.key, a);
       cb({ ok: true });
-      broadcast(game);
+      changed(game);
     } catch (e) { cb({ error: errMsg(e) }); }
   });
 
@@ -99,14 +110,14 @@ io.on('connection', (socket) => {
     if (others) return;
     if (game.phase === 'lobby') game.removePlayer(socket.data.key);
     else game.playerDisconnected(socket.data.key);
-    broadcast(game);
+    changed(game);
   });
 });
 
 // Clean up rooms nobody has touched for 6 hours.
 setInterval(() => {
   const cutoff = Date.now() - 6 * 3600 * 1000;
-  for (const [code, g] of rooms) if (g.lastActivity < cutoff || g.players.length === 0) rooms.delete(code);
+  for (const [code, g] of rooms) if (g.lastActivity < cutoff || !g.players.some((p) => !p.isBot)) { clearTimeout(g.timer); rooms.delete(code); }
 }, 10 * 60 * 1000).unref();
 
 server.listen(PORT, () => console.log(`Hexhaven running on http://localhost:${PORT}`));
