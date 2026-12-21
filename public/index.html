@@ -60,8 +60,9 @@
 <section id="game" class="screen hidden">
   <div id="boardWrap">
     <div id="banner"></div>
-    <svg id="board" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div id="table"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></div>
     <div id="dice"></div>
+    <button id="tiltBtn" class="small" title="Tilt the board like a real table">🎲 3D view</button>
   </div>
   <aside id="side">
     <div id="panel"></div>
@@ -78,6 +79,7 @@
 <div id="toast"></div>
 
 <script src="/socket.io/socket.io.js"></script>
+<script src="board.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

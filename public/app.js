@@ -12,10 +12,6 @@ const RI = {
   grain: { icon: '🌾', name: 'Grain', color: '#c9a227' },
   stone: { icon: '🪨', name: 'Stone', color: '#6f757e' },
 };
-const TERRAIN = {
-  forest: { fill: '#2f6b3a', icon: '🌲' }, hills: { fill: '#b8572c', icon: '🧱' }, pasture: { fill: '#93c955', icon: '🐑' },
-  fields: { fill: '#e9c84a', icon: '🌾' }, mountains: { fill: '#8b919b', icon: '⛰️' }, desert: { fill: '#dcc79a', icon: '🏜️' },
-};
 const DEV = {
   knight: { name: 'Knight', icon: '⚔️', desc: 'Move the Raider and steal a card.' },
   roadBuilding: { name: 'Road Building', icon: '🛣️', desc: 'Build 2 roads for free.' },
@@ -161,73 +157,38 @@ function syncMode() {
   else if (mode === 'robber') mode = null;
 }
 
+let staticKey = null;
 function drawBoard() {
   const b = S.board, V = b.vertices, L = S.legal || { settlements: [], roads: [], cities: [], hexes: [] };
-  const xs = V.map((v) => v.x), ys = V.map((v) => v.y);
-  const pad = 1.05;
-  const minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad;
-  const w = Math.max(...xs) - minX + pad, h = Math.max(...ys) - minY + pad;
   const svg = $('board');
-  svg.setAttribute('viewBox', `${minX} ${minY} ${w} ${h}`);
+  const key = S.code + ':' + b.hexes.map((h) => h.terrain + h.number).join(',');
+  if (key !== staticKey) {
+    const st = BoardArt.staticLayer(b, RI);
+    svg.setAttribute('viewBox', `${st.vb.x} ${st.vb.y} ${st.vb.w} ${st.vb.h}`);
+    svg.innerHTML = `<g id="staticLayer">${st.svg}</g><g id="dynLayer"></g>`;
+    staticKey = key;
+  }
   const color = (pid) => (pById(pid) || {}).color || '#999';
   let out = '';
-
-  // island shadow
+  // clickable tile overlays (used when moving the Raider)
   for (const hx of b.hexes) {
-    const pts = hx.vertices.map((v) => `${(V[v].x - hx.x) * 1.18 + hx.x},${(V[v].y - hx.y) * 1.18 + hx.y}`).join(' ');
-    out += `<polygon points="${pts}" fill="#e8d6a8" />`;
-  }
-  // ports
-  for (const p of b.ports) {
-    const e = b.edges[p.edge];
-    for (const vid of e.v) out += `<line x1="${p.x}" y1="${p.y}" x2="${V[vid].x}" y2="${V[vid].y}" stroke="#7a5a2f" stroke-width=".07" stroke-dasharray=".1 .07"/>`;
-    const label = p.type === 'any' ? '?' : RI[p.type].icon;
-    out += `<circle cx="${p.x}" cy="${p.y}" r=".33" fill="#fbf6ea" stroke="#7a5a2f" stroke-width=".05"/>
-      <text x="${p.x}" y="${p.y - 0.04}" font-size=".24" text-anchor="middle" dominant-baseline="middle">${label}</text>
-      <text x="${p.x}" y="${p.y + 0.2}" font-size=".15" font-weight="700" text-anchor="middle" fill="#5b3c12">${p.ratio}:1</text>`;
-  }
-  // hexes
-  for (const hx of b.hexes) {
-    const T = TERRAIN[hx.terrain];
-    const pts = hx.vertices.map((v) => `${V[v].x},${V[v].y}`).join(' ');
     const pick = mode === 'robber' && L.hexes.includes(hx.id);
-    out += `<g class="hexg ${pick ? 'pick' : ''}" data-h="${hx.id}"><polygon points="${pts}" fill="${T.fill}" stroke="#f3e6c4" stroke-width=".06"/>`;
-    if (hx.id !== S.robberHex) out += `<text x="${hx.x}" y="${hx.y - 0.47}" font-size=".38" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${T.icon}</text>`;
-    if (hx.number) {
-      const hot = hx.number === 6 || hx.number === 8;
-      const pips = 6 - Math.abs(7 - hx.number);
-      out += `<circle cx="${hx.x}" cy="${hx.y + 0.12}" r=".33" fill="#f7ecd2" stroke="#8a6a3a" stroke-width=".03" pointer-events="none"/>
-        <text x="${hx.x}" y="${hx.y + 0.08}" font-size="${hot ? 0.32 : 0.28}" font-weight="800" text-anchor="middle" dominant-baseline="middle" fill="${hot ? '#c0392b' : '#2b2b2b'}" pointer-events="none">${hx.number}</text>`;
-      for (let i = 0; i < pips; i++) out += `<circle cx="${hx.x + (i - (pips - 1) / 2) * 0.07}" cy="${hx.y + 0.31}" r=".025" fill="${hot ? '#c0392b' : '#2b2b2b'}" pointer-events="none"/>`;
-    }
-    if (hx.id === S.robberHex) {
-      out += `<g transform="translate(${hx.x},${hx.y - 0.45})" pointer-events="none"><ellipse cx="0" cy=".1" rx=".16" ry=".2" fill="#232323" stroke="#fff" stroke-width=".03"/><circle cx="0" cy="-.16" r=".11" fill="#232323" stroke="#fff" stroke-width=".03"/></g>`;
-    }
-    out += '</g>';
+    const pts = hx.vertices.map((v) => `${V[v].x},${V[v].y}`).join(' ');
+    out += `<polygon class="hexpick ${pick ? 'pick' : ''}" data-h="${hx.id}" points="${pts}"/>`;
   }
-  // roads
   for (const [eid, pid] of Object.entries(S.roads)) {
     const [a, c] = b.edges[+eid].v.map((i) => V[i]);
-    const x1 = a.x + (c.x - a.x) * 0.15, y1 = a.y + (c.y - a.y) * 0.15, x2 = a.x + (c.x - a.x) * 0.85, y2 = a.y + (c.y - a.y) * 0.85;
-    out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1a1a1a" stroke-width=".2" stroke-linecap="round"/>
-      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color(pid)}" stroke-width=".13" stroke-linecap="round"/>`;
+    out += BoardArt.road(a, c, color(pid));
   }
-  // buildings
-  for (const [vid, bd] of Object.entries(S.buildings)) {
-    const v = V[+vid];
-    const pts = bd.type === 'city'
-      ? '-.3,.22 -.3,-.06 -.15,-.2 0,-.06 0,-.02 .3,-.02 .3,.22'
-      : '-.2,.17 -.2,-.04 0,-.22 .2,-.04 .2,.17';
-    out += `<polygon transform="translate(${v.x},${v.y})" points="${pts}" fill="${color(bd.owner)}" stroke="#1a1a1a" stroke-width=".05" stroke-linejoin="round" pointer-events="none"/>`;
-  }
-  // legal spots
+  for (const [vid, bd] of Object.entries(S.buildings)) out += BoardArt.building(V[+vid], bd.type, color(bd.owner));
+  out += BoardArt.robber(b.hexes[S.robberHex]);
   if (mode === 'road') for (const eid of L.roads) {
     const [a, c] = b.edges[eid].v.map((i) => V[i]);
     out += `<line class="espot" data-e="${eid}" x1="${a.x + (c.x - a.x) * 0.2}" y1="${a.y + (c.y - a.y) * 0.2}" x2="${a.x + (c.x - a.x) * 0.8}" y2="${a.y + (c.y - a.y) * 0.8}"/>`;
   }
   if (mode === 'settlement') for (const vid of L.settlements) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".15"/>`;
   if (mode === 'city') for (const vid of L.cities) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".3" fill-opacity=".5"/>`;
-  svg.innerHTML = out;
+  $('dynLayer').innerHTML = out;
 }
 
 $('board').addEventListener('click', (e) => {
@@ -264,7 +225,9 @@ function renderBanner() {
 
 function renderDice() {
   const d = S.dice;
-  $('dice').innerHTML = d ? d.map((n) => `<div class="die ${d[0] + d[1] === 7 ? 'red' : ''}">${n}</div>`).join('') : '';
+  const P = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+  const face = (n, red) => `<div class="die ${red ? 'red' : ''}" title="${n}">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => `<i class="${P[n].includes(c) ? 'on' : ''}"></i>`).join('')}</div>`;
+  $('dice').innerHTML = d ? face(d[0], false) + face(d[1], true) + `<div class="dsum">${d[0] + d[1]}</div>` : '';
 }
 
 function renderPanel() {
@@ -289,7 +252,7 @@ function renderPanel() {
 
   // hand
   h += `<div class="box"><h4>Your hand <span>${m.vp} VP</span></h4><div class="hand">`;
-  for (const r of RES) h += `<div class="rc ${my.resources[r] ? '' : 'zero'}" style="background:${RI[r].color}"><span class="ic">${RI[r].icon}</span>${my.resources[r]}<small>${RI[r].name}</small></div>`;
+  for (const r of RES) h += `<div class="rc ${my.resources[r] ? '' : 'zero'}" style="background-color:${RI[r].color}"><span class="num">${my.resources[r]}</span><span class="ic">${RI[r].icon}</span><small>${RI[r].name}</small></div>`;
   h += '</div></div>';
 
   // actions
@@ -474,5 +437,12 @@ $('modalBody').addEventListener('click', (e) => {
   else if (d.m === 'cancel') { ui.modal = null; renderModal(); }
   else if (d.m === 'closeWin') { ui.dismissedWin = true; renderModal(); }
 });
+
+// tabletop (tilted) view toggle
+let tilt = localStorage.getItem('hh_tilt');
+tilt = tilt === null ? window.innerWidth > 860 : tilt === '1';
+function applyTilt() { $('boardWrap').classList.toggle('tilt', tilt); $('tiltBtn').classList.toggle('on', tilt); }
+$('tiltBtn').onclick = () => { tilt = !tilt; localStorage.setItem('hh_tilt', tilt ? '1' : '0'); applyTilt(); };
+applyTilt();
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
