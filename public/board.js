@@ -163,9 +163,9 @@ const BoardArt = (() => {
 
   function ship(p, RI, V, board) {
     const e = board.edges[p.edge], mx = (V[e.v[0]].x + V[e.v[1]].x) / 2, my = (V[e.v[0]].y + V[e.v[1]].y) / 2;
-    p = { ...p, x: f(mx + (p.x - mx) * 1.75), y: f(my + (p.y - my) * 1.75) };
+    p = { ...p, x: f(mx + (p.x - mx) * 1.6), y: f(my + (p.y - my) * 1.6) };
     const label = p.type === 'any' ? '<tspan font-size=".2" fill="#2a4fa8" font-weight="800">?</tspan>' : RI[p.type].icon;
-    return `<g transform="translate(${p.x},${p.y}) scale(1)" filter="url(#f-soft)">
+    return `<g transform="translate(${p.x},${p.y}) scale(1.2)" filter="url(#f-soft)">
       <path d="M-.55,.12 L.55,.12 L.4,.33 L-.42,.33 Z" fill="#7a4b24" stroke="#3b220e" stroke-width=".03"/>
       <path d="M-.5,.18 L.5,.18" stroke="#c99a5a" stroke-width=".025"/>
       <line x1="0" y1=".14" x2="0" y2="-.62" stroke="#4a2f17" stroke-width=".04"/>
@@ -181,7 +181,7 @@ const BoardArt = (() => {
     const V = board.vertices;
     const xs = V.map((v) => v.x), ys = V.map((v) => v.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-    const pad = 1.6;
+    const pad = 1.55;
     const vb = { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
     const poly = (hx, k) => hx.vertices.map((v) => `${f((V[v].x - hx.x) * k + hx.x)},${f((V[v].y - hx.y) * k + hx.y)}`).join(' ');
     let s = defs();
@@ -210,9 +210,9 @@ const BoardArt = (() => {
     for (const hx of board.hexes) {
       if (!hx.number) continue;
       const hot = hx.number === 6 || hx.number === 8, pips = 6 - Math.abs(7 - hx.number), col = hot ? '#b3261e' : '#1d1d1d';
-      s += `<g filter="url(#f-shadow)"><circle cx="${hx.x}" cy="${hx.y + 0.1}" r=".31" fill="url(#g-token)" stroke="#bda57a" stroke-width=".018"/></g>
-        <text x="${hx.x}" y="${f(hx.y + 0.07)}" font-size="${hot ? 0.34 : 0.3}" font-weight="700" font-family="Georgia, 'Times New Roman', serif" text-anchor="middle" dominant-baseline="middle" fill="${col}">${hx.number}</text>`;
-      for (let i = 0; i < pips; i++) s += `<circle cx="${f(hx.x + (i - (pips - 1) / 2) * 0.065)}" cy="${f(hx.y + 0.3)}" r=".024" fill="${col}"/>`;
+      s += `<g filter="url(#f-shadow)"><circle cx="${hx.x}" cy="${hx.y + 0.08}" r=".41" fill="url(#g-token)" stroke="#bda57a" stroke-width=".022"/></g>
+        <text x="${hx.x}" y="${f(hx.y + 0.03)}" font-size="${hot ? 0.46 : 0.4}" font-weight="700" font-family="Georgia, 'Times New Roman', serif" text-anchor="middle" dominant-baseline="middle" fill="${col}">${hx.number}</text>`;
+      for (let i = 0; i < pips; i++) s += `<circle cx="${f(hx.x + (i - (pips - 1) / 2) * 0.085)}" cy="${f(hx.y + 0.33)}" r=".032" fill="${col}"/>`;
     }
     return { svg: s, vb };
   }
@@ -221,25 +221,25 @@ const BoardArt = (() => {
   const cityD = 'M-.3,.2 L-.3,-.04 L-.14,-.2 L.02,-.04 L.02,-.02 L.3,-.02 L.3,.2 Z';
   function building(v, type, color) {
     if (type === 'city') {
-      return `<g transform="translate(${v.x},${v.y})" filter="url(#f-soft)" pointer-events="none">
+      return `<g transform="translate(${v.x},${v.y}) scale(1.45)" filter="url(#f-soft)" pointer-events="none">
         <path d="${cityD}" fill="${color}" stroke="#151515" stroke-width=".035" stroke-linejoin="round"/>
         <path d="M-.3,-.04 L-.14,-.2 L.02,-.04 Z" fill="#000" opacity=".22"/>
         <path d="M.02,-.02 L.3,-.02 L.3,.04 L.02,.04 Z" fill="#000" opacity=".18"/>
         <rect x="-.19" y=".05" width=".07" height=".1" fill="#151515" opacity=".55"/><rect x=".09" y=".06" width=".06" height=".06" fill="#fff6c8" opacity=".8"/><rect x=".2" y=".06" width=".06" height=".06" fill="#fff6c8" opacity=".8"/></g>`;
     }
-    return `<g transform="translate(${v.x},${v.y})" filter="url(#f-soft)" pointer-events="none">
+    return `<g transform="translate(${v.x},${v.y}) scale(1.5)" filter="url(#f-soft)" pointer-events="none">
       <path d="${houseD}" fill="${color}" stroke="#151515" stroke-width=".035" stroke-linejoin="round"/>
       <path d="M-.17,-.03 L0,-.19 L.17,-.03 L.12,-.03 L0,-.13 L-.12,-.03 Z" fill="#000" opacity=".25"/>
       <rect x="-.04" y=".04" width=".08" height=".11" fill="#151515" opacity=".55"/></g>`;
   }
   function road(a, c, color) {
     const x1 = f(a.x + (c.x - a.x) * 0.16), y1 = f(a.y + (c.y - a.y) * 0.16), x2 = f(a.x + (c.x - a.x) * 0.84), y2 = f(a.y + (c.y - a.y) * 0.84);
-    return `<g filter="url(#f-soft)" pointer-events="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#151515" stroke-width=".2" stroke-linecap="round"/>
-      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width=".13" stroke-linecap="round"/></g>
-      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fff" stroke-width=".03" stroke-linecap="round" opacity=".3" pointer-events="none"/>`;
+    return `<g filter="url(#f-soft)" pointer-events="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#151515" stroke-width=".28" stroke-linecap="round"/>
+      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width=".19" stroke-linecap="round"/></g>
+      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fff" stroke-width=".045" stroke-linecap="round" opacity=".3" pointer-events="none"/>`;
   }
   function robber(hx) {
-    return `<g transform="translate(${hx.x},${f(hx.y - 0.42)}) scale(1.3)" filter="url(#f-shadow)" pointer-events="none">
+    return `<g transform="translate(${hx.x},${f(hx.y - 0.6)}) scale(1.5)" filter="url(#f-shadow)" pointer-events="none">
       <path d="M-.15,.2 C-.17,.02 -.1,-.08 -.07,-.1 L.07,-.1 C.1,-.08 .17,.02 .15,.2 Z" fill="url(#g-robber)" stroke="#000" stroke-width=".015"/>
       <circle cx="0" cy="-.17" r=".1" fill="url(#g-robber)" stroke="#000" stroke-width=".015"/>
       <ellipse cx="0" cy=".2" rx=".16" ry=".04" fill="#2a2a2a"/></g>`;

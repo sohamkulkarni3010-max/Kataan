@@ -158,13 +158,59 @@ function syncMode() {
 }
 
 let staticKey = null;
+// ---- zoom & pan (wheel, pinch, drag, +/- buttons)
+let baseVB = null;
+const view = { z: 1, cx: 0, cy: 0 };
+let dragMoved = false;
+function applyView() {
+  if (!baseVB) return;
+  view.z = Math.min(4, Math.max(1, view.z));
+  const w = baseVB.w / view.z, h = baseVB.h / view.z;
+  view.cx = Math.min(baseVB.x + baseVB.w - w / 2, Math.max(baseVB.x + w / 2, view.cx));
+  view.cy = Math.min(baseVB.y + baseVB.h - h / 2, Math.max(baseVB.y + h / 2, view.cy));
+  $('board').setAttribute('viewBox', `${view.cx - w / 2} ${view.cy - h / 2} ${w} ${h}`);
+  $('zoomOut').disabled = view.z <= 1; $('zoomFit').disabled = view.z <= 1; $('zoomIn').disabled = view.z >= 4;
+}
+function unitsPerPx() {
+  const svg = $('board'), w = baseVB.w / view.z, h = baseVB.h / view.z;
+  return 1 / Math.min(svg.clientWidth / w, svg.clientHeight / h);
+}
+function zoomBy(k) { view.z *= k; applyView(); }
+$('zoomIn').onclick = () => zoomBy(1.35);
+$('zoomOut').onclick = () => zoomBy(1 / 1.35);
+$('zoomFit').onclick = () => { if (baseVB) { view.z = 1; view.cx = baseVB.x + baseVB.w / 2; view.cy = baseVB.y + baseVB.h / 2; applyView(); } };
+$('board').addEventListener('wheel', (e) => { if (!baseVB) return; e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+const ptrs = new Map();
+let pinch0 = null, start = null;
+$('board').addEventListener('pointerdown', (e) => {
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  dragMoved = false; start = { x: e.clientX, y: e.clientY };
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z }; }
+});
+window.addEventListener('pointermove', (e) => {
+  const prev = ptrs.get(e.pointerId);
+  if (!prev || !baseVB) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 2 && pinch0) {
+    const [a, b] = [...ptrs.values()];
+    view.z = pinch0.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch0.d; dragMoved = true; applyView(); return;
+  }
+  if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6) dragMoved = true;
+  if (dragMoved && view.z > 1) { const u = unitsPerPx(); view.cx -= (e.clientX - prev.x) * u; view.cy -= (e.clientY - prev.y) * u; applyView(); }
+});
+const endPtr = (e) => { ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch0 = null; };
+window.addEventListener('pointerup', endPtr);
+window.addEventListener('pointercancel', endPtr);
+
 function drawBoard() {
   const b = S.board, V = b.vertices, L = S.legal || { settlements: [], roads: [], cities: [], hexes: [] };
   const svg = $('board');
   const key = S.code + ':' + b.hexes.map((h) => h.terrain + h.number).join(',');
   if (key !== staticKey) {
     const st = BoardArt.staticLayer(b, RI);
-    svg.setAttribute('viewBox', `${st.vb.x} ${st.vb.y} ${st.vb.w} ${st.vb.h}`);
+    baseVB = st.vb;
+    view.z = 1; view.cx = st.vb.x + st.vb.w / 2; view.cy = st.vb.y + st.vb.h / 2;
+    applyView();
     svg.innerHTML = `<g id="staticLayer">${st.svg}</g><g id="dynLayer"></g>`;
     staticKey = key;
   }
@@ -186,12 +232,13 @@ function drawBoard() {
     const [a, c] = b.edges[eid].v.map((i) => V[i]);
     out += `<line class="espot" data-e="${eid}" x1="${a.x + (c.x - a.x) * 0.2}" y1="${a.y + (c.y - a.y) * 0.2}" x2="${a.x + (c.x - a.x) * 0.8}" y2="${a.y + (c.y - a.y) * 0.8}"/>`;
   }
-  if (mode === 'settlement') for (const vid of L.settlements) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".15"/>`;
-  if (mode === 'city') for (const vid of L.cities) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".3" fill-opacity=".5"/>`;
+  if (mode === 'settlement') for (const vid of L.settlements) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".21"/>`;
+  if (mode === 'city') for (const vid of L.cities) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".42" fill-opacity=".5"/>`;
   $('dynLayer').innerHTML = out;
 }
 
 $('board').addEventListener('click', (e) => {
+  if (dragMoved) { dragMoved = false; return; }
   const t = e.target.closest('[data-v],[data-e],[data-h]');
   if (!t || !S) return;
   if (t.dataset.e !== undefined && mode === 'road') { act('build', { kind: 'road', id: +t.dataset.e }); if (S.phase === 'main' && (S.subphase === 'actions' || S.subphase === 'specialBuild')) mode = null; }
