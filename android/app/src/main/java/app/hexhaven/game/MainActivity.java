@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private volatile int attempt;          // goes up with every new loading round, so an old one can't interfere
     private boolean pageFailed;
     private long lastBack;
+    private long lastCrash;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -244,7 +245,10 @@ public class MainActivity extends Activity {
                 addWebView();
                 root.bringChildToFront(loading);
                 target = HOME;
-                load();
+                long now = SystemClock.elapsedRealtime();
+                boolean again = lastCrash != 0 && now - lastCrash < 90000;
+                lastCrash = now;
+                if (again) { attempt++; showLoading(R.string.old_webview, false, true); } else load();
                 return true;
             }
         });

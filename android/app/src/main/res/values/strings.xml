@@ -4,7 +4,7 @@
     <string name="loading">Loading…</string>
     <string name="waking">Waking up the game server…\nThis can take up to a minute if nobody has played for a while.</string>
     <string name="offline">No connection to the game.\nCheck your internet. Trying again…</string>
-    <string name="old_webview">Hexhaven needs a newer Android System WebView. Please update it in the Play Store, then open the game again.</string>
+    <string name="old_webview">The game can’t run on this phone yet.\nUpdate “Android System WebView” and Chrome in the Play Store, then try again.</string>
     <string name="retry">Try again now</string>
     <string name="back_again">Press back again to leave the app</string>
     <string name="invite">Invite friends</string>
