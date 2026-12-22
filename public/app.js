@@ -39,7 +39,8 @@ const ui = { give: {}, get: {}, discard: {}, discardNeed: 0, discardRound: null,
 let gains = {}; // cards you just received, shown as a short +n on the hand
 
 $('nameInput').value = localStorage.getItem('hh_name') || '';
-const urlRoom = new URLSearchParams(location.search).get('room');
+const native = window.HexhavenApp || null; // set when the page runs inside the Android app
+let urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('codeInput').value = urlRoom.toUpperCase();
 
 const phoneMQ = matchMedia('(max-width: 860px), (max-height: 500px)');
@@ -62,7 +63,7 @@ function getName() {
 function enterRoom(code) { room = code; localStorage.setItem('hh_room', code); history.replaceState(null, '', `?room=${code}`); }
 function leaveRoom() {
   socket.emit('leave', {}, () => {
-    room = null; S = null; localStorage.removeItem('hh_room'); history.replaceState(null, '', location.pathname);
+    room = null; urlRoom = null; S = null; localStorage.removeItem('hh_room'); history.replaceState(null, '', location.pathname);
     pending = null; openSheet(null); destroyBoard(); show('home');
   });
 }
@@ -79,12 +80,13 @@ $('leaveBtn').onclick = leaveRoom;
 $('leaveGameBtn').onclick = () => { if (S && S.phase === 'ended') leaveRoom(); else if (confirm('Leave this game? You can rejoin with the room link while it is still running.')) leaveRoom(); };
 async function invite() {
   const url = `${location.origin}${location.pathname}?room=${S.code}`;
+  if (native) return native.share(`Join my Hexhaven game (room ${S.code}): ${url}`);
   if (isPhone() && navigator.share) { try { await navigator.share({ title: 'Hexhaven', text: `Join my Hexhaven game (room ${S.code})`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   try { await navigator.clipboard.writeText(url); toast('Link copied!'); } catch { toast(`Room code: ${S.code}`); }
 }
 $('copyBtn').onclick = invite;
 $('inviteBtn').onclick = invite;
-if (isPhone() && navigator.share) $('copyBtn').textContent = $('inviteBtn').textContent = 'Invite friends';
+if (native || (isPhone() && navigator.share)) $('copyBtn').textContent = $('inviteBtn').textContent = 'Invite friends';
 $('startBtn').onclick = () => act('start');
 $('addBotBtn').onclick = () => act('addBot');
 $('chatForm').onsubmit = (e) => { e.preventDefault(); const text = $('chatInput').value.trim(); if (text) act('chat', { text }); $('chatInput').value = ''; };
@@ -106,6 +108,13 @@ $('menuBtn').onclick = $('strip').onclick = () => openSheet('game');
 $('chatBtn').onclick = () => openSheet(sheet === 'chat' ? null : 'chat');
 $('ticker').onclick = $('logBtn').onclick = () => openSheet(sheet === 'log' ? null : 'log');
 $('sheetClose').onclick = $('shade').onclick = () => openSheet(null);
+// The Android app calls this for the back button. Returns true when there was something to close.
+window.hexhavenBack = () => {
+  if (sheet) { openSheet(null); return true; }
+  if (ui.modal) { ui.modal = null; renderModal(); return true; }
+  if (pending) { pending = null; render(); return true; }
+  return false;
+};
 // keep the chat box above the on-screen keyboard (iPhone overlays it instead of resizing the page)
 if (window.visualViewport) {
   const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - visualViewport.height - visualViewport.offsetTop))}px`);
@@ -129,7 +138,11 @@ socket.on('state', (s) => {
   render();
   if (!wasMine && waitingOnMe() && s.clock && document.hidden) document.title = '⏰ Your move – Hexhaven';
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = 'Hexhaven'; });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  document.title = 'Hexhaven';
+  if (!socket.connected) socket.connect(); // back from another app: don't wait for the next retry
+});
 
 // ---------------------------------------------------------------- move timer
 let clockEnd = null;
@@ -150,7 +163,7 @@ function tickClock() {
 }
 setInterval(tickClock, 200);
 
-function show(id) { document.body.classList.toggle('playing', id === 'game'); ['home', 'lobby', 'game'].forEach((x) => $(x).classList.toggle('hidden', x !== id)); }
+function show(id) { native?.keepAwake(id !== 'home'); document.body.classList.toggle('playing', id === 'game'); ['home', 'lobby', 'game'].forEach((x) => $(x).classList.toggle('hidden', x !== id)); }
 const me = () => S && S.players.find((p) => p.id === S.you);
 const pById = (id) => S.players.find((p) => p.id === id);
 const myTurn = () => S && S.currentId === S.you;

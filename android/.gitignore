@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+# The signing key must never be committed: whoever has it can publish updates to the app.
+*.jks
+*.keystore
+keystore.properties

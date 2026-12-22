@@ -61,6 +61,19 @@ docker run -p 3000:3000 hexhaven
 
 Rooms are kept in memory, so restarting the server ends games in progress. Idle rooms are cleared after 6 hours.
 
+## Android app
+
+`android/` is a small native app that shows the online game full screen. It uses the same server, so app and browser players can share a room, and changes to the website reach the app without a new version. It adds a "waking up the server" screen, Android's share menu, a working back button, invite links that open in the app, and it keeps the screen on during a game.
+
+- **Install:** open the site on an Android phone (8.0 or newer) and tap **Get the Android app** (`public/hexhaven.apk`). Android asks you to allow installs from your browser the first time.
+- **Build it:** install JDK 17+, Gradle 8.13+ and the Android SDK (platform 36), then run the command below.
+- **Signing:** the key is not in this repository. Set `HEXHAVEN_KEYSTORE_PROPERTIES` to the path of your `keystore.properties`. Every update must be signed with the same key, or phones refuse it. Raise `versionCode` in `android/app/build.gradle` for each release, and copy the result to `public/hexhaven.apk`.
+- **Another address:** change `gameHost` in `android/app/build.gradle`. If you use another key, also update its fingerprint in `public/.well-known/assetlinks.json`.
+
+```bash
+cd android && gradle assembleRelease
+```
+
 ## Project layout
 
 | File | What it does |
@@ -69,4 +82,5 @@ Rooms are kept in memory, so restarting the server ends games in progress. Idle 
 | `bot.js` | How the bot chooses its moves |
 | `server.js` | Express + Socket.IO server: rooms, joining, reconnecting |
 | `public/` | Browser client: `index.html`, `app.js` (interface), `board3d.js` (3D board), `svgboard.js` and `board.js` (2D board and tile art), `style.css`, app manifest and icon |
+| `android/` | Android app (one Java file, no libraries) |
 | `test/sim.js` | Plays full random-bot games and checks the rules hold |

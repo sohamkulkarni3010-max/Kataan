@@ -1,0 +1,6 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": { "namespace": "android_app", "package_name": "app.hexhaven.game", "sha256_cert_fingerprints": ["2C:3E:87:42:4D:87:28:17:C0:E6:3B:B5:11:D1:D0:F0:13:AD:FA:12:4A:C5:49:6A:F2:88:E2:27:D0:99:51:F7"] }
+  }
+]

@@ -7,6 +7,8 @@ const { Game, GameError } = require('./game');
 
 const PORT = process.env.PORT || 3000;
 const app = express();
+// Lets Android open invite links in the app (static files skip folders that start with a dot)
+app.use('/.well-known', express.static(path.join(__dirname, 'public', '.well-known')));
 app.use(express.static(path.join(__dirname, 'public')));
 // 3D library for the board (served from the installed package)
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules', 'three')));

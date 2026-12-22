@@ -45,6 +45,7 @@ label { display: flex; flex-direction: column; gap: 5px; font-weight: 600; font-
 .or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 #codeInput { text-transform: uppercase; letter-spacing: 4px; font-weight: 700; }
 .rules summary { cursor: pointer; font-weight: 600; }
+.get-app { display: block; margin-top: 12px; text-align: center; font-weight: 600; color: #2563eb; }
 .rules ul { padding-left: 18px; margin: 8px 0 0; font-size: 14px; color: #374151; }
 .lobby-foot { display: flex; flex-direction: column; gap: 6px; }
 .lobby-foot p { margin: 0; text-align: center; }
