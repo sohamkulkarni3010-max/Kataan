@@ -40,6 +40,7 @@ let gains = {}; // cards you just received, shown as a short +n on the hand
 
 $('nameInput').value = localStorage.getItem('hh_name') || '';
 const native = window.HexhavenApp || null; // set when the page runs inside the Android app
+if (!native && /Android/.test(navigator.userAgent) && !matchMedia('(display-mode: standalone)').matches) $('getApp').classList.remove('hidden');
 let urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('codeInput').value = urlRoom.toUpperCase();
 

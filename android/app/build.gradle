@@ -16,7 +16,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode 1
-        versionName '1.0'
+        versionName '0.9-test'
         buildConfigField 'String', 'GAME_HOST', "\"${gameHost}\""
         manifestPlaceholders = [gameHost: gameHost]
     }
