@@ -155,11 +155,13 @@ function tickClock() {
   document.querySelectorAll('.clock').forEach((el) => {
     el.classList.toggle('hidden', left === null);
     if (left === null) return;
-    el.textContent = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`;
+    const txt = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : `${sec}s`;
+    if (el.textContent === txt) return;
+    el.textContent = txt;
     el.classList.toggle('low', sec <= 10);
     el.style.setProperty('--left', left / S.clock.total);
   });
-  $('timeBar').style.transform = `scaleX(${left === null ? 0 : left / S.clock.total})`;
+  $('timeBar').style.transform = `scaleX(${left === null ? 0 : Math.ceil((left / S.clock.total) * 200) / 200})`; // small steps, so the screen can rest in between
   $('timeBar').classList.toggle('low', left !== null && sec <= 10);
 }
 setInterval(tickClock, 200);
@@ -183,7 +185,7 @@ async function ensureBoard() {
     try {
       if (!Board3DClass) Board3DClass = (await import('./board3d.js')).Board3D;
       if (boardView) return;
-      boardView = new Board3DClass(host, onPick, RI);
+      boardView = new Board3DClass(host, onPick, RI, { flat: isPhone() || matchMedia('(pointer: coarse)').matches });
     } catch (e) {
       console.warn('3D board unavailable, using 2D', e);
       viewMode = '2d';

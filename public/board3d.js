@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const TOP = 0.3;        // height of tile tops
+const MARGIN = 64;       // flat map: pixels drawn beyond each screen edge, so there is something to slide in
 const SAND_TOP = 0.12;  // height of the beach
 const DEG = Math.PI / 180;
 
@@ -33,7 +34,9 @@ function scatter(r, n, R, minD, avoid) {
   return pts;
 }
 const pick = (r, a) => a[Math.floor(r() * a.length)];
-const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0, ...o });
+let lite = false; // phones: simpler surfaces that are much cheaper to draw
+const mat = (color, { roughness = 0.85, metalness = 0, ...o } = {}) => (lite ? new THREE.MeshLambertMaterial({ color, ...o })
+  : new THREE.MeshStandardMaterial({ color, roughness, metalness, ...o }));
 
 // Collects many copies of one shape and draws them in a single batch.
 class Batch {
@@ -62,26 +65,27 @@ function canvasTex(w, h, draw) {
 const BASE_COLORS = { forest: '#2c6a2e', pasture: '#93c955', fields: '#dfae3c', hills: '#9b9a50', mountains: '#7b8288', desert: '#e8cd8c' };
 
 export class Board3D {
-  constructor(container, onPick, RI) {
-    this.container = container; this.onPick = onPick; this.RI = RI;
+  // flat (phones and tablets): the board is drawn once as a picture; moving and zooming slides that picture,
+  // and it is only drawn again, sharply, when the finger lifts. Otherwise the camera can turn freely.
+  constructor(container, onPick, RI, { flat = false } = {}) {
+    this.container = container; this.onPick = onPick; this.RI = RI; this.flat = lite = flat;
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
-    r.domElement.className = 'board3d';
-    container.appendChild(r.domElement);
+    // What you see and touch. The flat map shows a copy of each drawing on a plain canvas: some browsers leave out a strip
+    // of a WebGL canvas when a panel covers part of it, and the copy also survives when Android resets the graphics.
+    const el = this.el = flat ? document.createElement('canvas') : r.domElement;
+    if (flat) this.ctx = el.getContext('2d', { alpha: false });
+    el.className = 'board3d';
+    container.appendChild(el);
 
     const scene = this.scene = new THREE.Scene();
     scene.background = new THREE.Color('#15567f');
     scene.fog = new THREE.Fog('#15567f', 22, 55);
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
-    const controls = this.controls = new OrbitControls(this.camera, r.domElement);
-    controls.enableDamping = true; controls.dampingFactor = 0.12;
-    controls.maxPolarAngle = 72 * DEG; controls.minPolarAngle = 0;
-    controls.minDistance = 3; controls.maxDistance = 60;
-    controls.screenSpacePanning = false;
-    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN }; // fingers move and zoom the map, never tilt it
+    if (!flat) this.addControls(el);
 
     scene.add(new THREE.HemisphereLight('#e3f1ff', '#7a6236', 1.15));
     const sun = this.sun = new THREE.DirectionalLight('#fff1d8', 2.4);
@@ -97,28 +101,137 @@ export class Board3D {
     this.shared = this.makeShared();
     this.raycaster = new THREE.Raycaster();
     this.userMoved = false;
-    controls.addEventListener('start', () => { this.touching = true; });
-    controls.addEventListener('end', () => { this.touching = false; });
-    controls.addEventListener('change', () => { if (this.touching) this.userMoved = true; this.keepInView(); this.dirty = true; });
+    if (flat) this.addMapGestures(el);
 
     // click vs drag
     let down = null;
-    r.domElement.addEventListener('pointerdown', (e) => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
-    r.domElement.addEventListener('pointerup', (e) => {
+    el.addEventListener('pointerdown', (e) => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
+    el.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) return;
       const hit = this.hitTest(e);
       if (hit) this.onPick({ ...hit, touch: e.pointerType === 'touch' });
     });
-    r.domElement.addEventListener('pointermove', (e) => {
+    el.addEventListener('pointermove', (e) => {
       if (e.buttons) return;
-      r.domElement.style.cursor = this.pickG.children.length && this.hitTest(e) ? 'pointer' : 'grab';
+      el.style.cursor = this.pickG.children.length && this.hitTest(e) ? 'pointer' : 'grab';
     });
 
     r.domElement.addEventListener('webglcontextrestored', () => this.redraw());
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
     this.resize();
-    r.setAnimationLoop(() => this.frame());
+    if (!flat) r.setAnimationLoop(() => this.frame());
+  }
+
+  addControls(el) {
+    const controls = this.controls = new OrbitControls(this.camera, el);
+    controls.enableDamping = true; controls.dampingFactor = 0.12;
+    controls.maxPolarAngle = 72 * DEG; controls.minPolarAngle = 0;
+    controls.minDistance = 3; controls.maxDistance = 60;
+    controls.screenSpacePanning = false;
+    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN }; // fingers move and zoom the map, never tilt it
+    controls.addEventListener('start', () => { this.touching = true; });
+    controls.addEventListener('end', () => { this.touching = false; });
+    controls.addEventListener('change', () => { if (this.touching) this.userMoved = true; this.keepInView(); this.dirty = true; });
+  }
+
+  // Asking for a redraw: the turning camera has a running loop, the flat map only draws when asked.
+  get dirty() { return this.isDirty; }
+  set dirty(v) {
+    this.isDirty = v;
+    if (v && this.flat && !this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.drawMap(); });
+  }
+
+  // ------------------------------------------------ flat map (phones and tablets)
+  // The camera stays put. this.map = { z, x, y }: zoom, and which part of the zoomed picture is in the top left corner.
+  // The canvas holds the picture for this.drawn plus a margin m, and CSS moves and scales it from there to this.map.
+  addMapGestures(el) {
+    el.style.touchAction = 'none';
+    el.style.transformOrigin = '0 0'; el.style.willChange = 'transform';
+    Object.assign(el.style, { position: 'absolute', left: 0, top: 0 });
+    this.container.style.background = '#3a95c9'; // the sea, for the moment an edge isn't drawn yet
+    const ptrs = new Map();
+    const local = () => { const r = this.container.getBoundingClientRect(), p = [...ptrs.values()]; const n = p.length;
+      return { x: p.reduce((a, q) => a + q.x, 0) / n - r.left, y: p.reduce((a, q) => a + q.y, 0) / n - r.top, d: n > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 }; };
+    let last = null, moved = 0;
+    el.addEventListener('pointerdown', (e) => {
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { el.setPointerCapture(e.pointerId); } catch { /* finger already gone */ }
+      if (ptrs.size === 1) moved = 0;
+      last = local();
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!ptrs.has(e.pointerId) || !this.map) return;
+      ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const now = local(), k = now.d && last.d ? now.d / last.d : 1;
+      moved += Math.hypot(now.x - last.x, now.y - last.y) + Math.abs(now.d - last.d);
+      if (moved < 7) { last = now; return; } // a tap, not a drag
+      this.touching = this.userMoved = true;
+      this.moveMap(now.x - last.x, now.y - last.y, k, now.x, now.y);
+      last = now;
+    });
+    const up = (e) => {
+      if (!ptrs.delete(e.pointerId)) return;
+      if (ptrs.size) { last = local(); return; }
+      if (this.touching) { this.touching = false; this.dirty = true; }
+    };
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', (e) => {
+      if (!this.map) return;
+      e.preventDefault();
+      const r = this.container.getBoundingClientRect();
+      this.userMoved = true; this.moveMap(0, 0, Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      clearTimeout(this.wheelT); this.wheelT = setTimeout(() => { this.dirty = true; }, 120);
+    }, { passive: false });
+  }
+  // Shifts by dx, dy and zooms by k around the point fx, fy (all in screen pixels).
+  moveMap(dx, dy, k, fx, fy) {
+    const m = this.map, z = THREE.MathUtils.clamp(m.z * k, 0.8, 4.5); k = z / m.z;
+    m.x = (m.x + fx - dx) * k - fx; m.y = (m.y + fy - dy) * k - fy; m.z = z;
+    // dragging can't lose the island off the screen
+    const { W, H } = this, cx = W / 2 * z, cy = H / 2 * z, rx = this.islandW / 2 * z, ry = this.islandH / 2 * z;
+    m.x = THREE.MathUtils.clamp(m.x, cx - rx - W / 2, cx + rx - W / 2);
+    m.y = THREE.MathUtils.clamp(m.y, cy - ry - H / 2, cy + ry - H / 2);
+    if (!this.slideRaf) this.slideRaf = requestAnimationFrame(() => { this.slideRaf = 0; this.slideMap(); });
+  }
+  slideMap() {
+    const m = this.map, d = this.drawn;
+    if (!d || !m) return;
+    const k = m.z / d.z, left = (d.x - d.m) * k - m.x, top = (d.y - d.m) * k - m.y, size = 2 * d.m;
+    this.el.style.transform = `translate(${left}px, ${top}px) scale(${k})`;
+    // moved past the drawn margin: draw the next part, but not too often
+    const gap = Math.max(left, top, this.W - left - (this.W + size) * k, this.H - top - (this.H + size) * k);
+    if (this.touching && gap > 24 && m.z > 1.02 && performance.now() - this.lastDraw > Math.max(250, (this.drawMs || 0) * 8)) this.dirty = true;
+  }
+  drawMap() {
+    this.isDirty = false;
+    if (!this.map || !this.board) return;
+    const { W, H } = this, { z, x, y } = this.map;
+    const m = MARGIN;
+    this.camera.setViewOffset(W * z, H * z, x - m, y - m, W + 2 * m, H + 2 * m);
+    this.renderer.render(this.scene, this.camera);
+    const gl = this.renderer.domElement, el = this.el;
+    if (this.renderer.getContext().isContextLost()) return; // keep the last picture; it is drawn again once the graphics are back
+    if (el.width !== gl.width || el.height !== gl.height) { el.width = gl.width; el.height = gl.height; }
+    this.ctx.drawImage(gl, 0, 0);
+    this.drawn = { z, x, y, m };
+    this.lastDraw = performance.now();
+    this.slideMap();
+    this.tuneQuality();
+  }
+  setCanvas(w, h) {
+    this.renderer.setSize(w, h, false);
+    const s = this.el.style; s.width = `${w}px`; s.height = `${h}px`;
+  }
+  // Weak graphics chips get a slightly less sharp picture: time a few complete drawings and step down if they are slow.
+  tuneQuality() {
+    if (this.tuned >= 3 || !this.artReady || this.touching) return;
+    const gl = this.renderer.getContext(), px = new Uint8Array(4), t = performance.now();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // finish what is still queued
+    const t0 = performance.now();
+    this.renderer.render(this.scene, this.camera); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const ms = performance.now() - t0, ratio = this.renderer.getPixelRatio();
+    this.tuned = (this.tuned || 0) + 1; this.drawMs = Math.round(ms); this.waitMs = Math.round(t0 - t);
+    if (ms > 45 && ratio > 1.25) { this.renderer.setPixelRatio(ms > 110 ? 1.25 : Math.max(1.25, ratio - 0.5)); this.dirty = true; } else this.tuned = 3;
   }
 
   makeShared() {
@@ -154,6 +267,13 @@ export class Board3D {
 
   resize() {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
+    if (this.flat) {
+      if (w === this.W && h === this.H) return;
+      this.W = w; this.H = h; this.setCanvas(w + 2 * MARGIN, h + 2 * MARGIN);
+      this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+      if (this.board) this.fit(); // a new screen shape (for example, the phone was turned)
+      return;
+    }
     this.renderer.setSize(w, h, false);
     this.dirty = true;
     this.renderer.domElement.style.width = '100%'; this.renderer.domElement.style.height = '100%';
@@ -194,6 +314,12 @@ export class Board3D {
     for (const deg of [70, 64, 58]) { el = deg * DEG; const d = closest(); if (d < hi * 0.97) { hi = d; best = el; } }
     el = best;
     const b = place(hi);
+    if (this.flat) {
+      this.islandW = b.x1 - b.x0; this.islandH = b.y1 - b.y0; this.userMoved = false;
+      this.map = { z: 1, x: (b.x0 + b.x1) / 2 - (ins.left + fw / 2), y: (b.y0 + b.y1) / 2 - (ins.top + fh / 2) };
+      this.setFog(hi); this.dirty = true;
+      return;
+    }
     cam.setViewOffset(W, H, (b.x0 + b.x1) / 2 - (ins.left + fw / 2), (b.y0 + b.y1) / 2 - (ins.top + fh / 2), W, H);
     this.controls.target.set(c.x, 0.15, c.z);
     this.setFog(hi);
@@ -209,7 +335,7 @@ export class Board3D {
     t.x += mx; t.z += mz; this.camera.position.x += mx; this.camera.position.z += mz;
   }
   fit() {
-    if (this.insets) return this.fitInside(this.insets);
+    if (this.insets || this.flat) return this.fitInside(this.insets || { top: 64, right: 8, bottom: 120, left: 8 });
     this.camera.clearViewOffset(); this.setFog(0);
     const c = this.center, R = this.radius;
     const t = Math.tan((this.camera.fov / 2) * DEG);
@@ -224,6 +350,7 @@ export class Board3D {
     this.controls.update();
   }
   zoom(k) {
+    if (this.flat) { this.userMoved = true; this.moveMap(0, 0, k, this.W / 2, this.H / 2); this.dirty = true; return; }
     const off = this.camera.position.clone().sub(this.controls.target).multiplyScalar(1 / k);
     const len = THREE.MathUtils.clamp(off.length(), this.controls.minDistance, this.controls.maxDistance);
     this.camera.position.copy(this.controls.target).add(off.setLength(len));
@@ -238,7 +365,7 @@ export class Board3D {
       const near = this.pickPoints().filter((p) => p.kind !== 'h').map((p) => ({ p, d: Math.hypot(p.x - e.clientX, p.y - e.clientY) })).sort((a, c) => a.d - c.d)[0];
       if (near) return near.d < 32 ? { kind: near.p.kind, id: near.p.id } : null;
     }
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.el.getBoundingClientRect();
     const p = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(p, this.camera);
     const hits = this.raycaster.intersectObjects(this.pickG.children, false);
@@ -247,7 +374,7 @@ export class Board3D {
 
   // Screen positions of the current clickable spots (used by automated tests).
   pickPoints() {
-    const rect = this.renderer.domElement.getBoundingClientRect(), v = new THREE.Vector3();
+    const rect = this.el.getBoundingClientRect(), v = new THREE.Vector3();
     return this.pickG.children.map((m) => {
       m.getWorldPosition(v).project(this.camera);
       return { ...m.userData, x: rect.left + (v.x + 1) / 2 * rect.width, y: rect.top + (1 - v.y) / 2 * rect.height };
@@ -269,18 +396,20 @@ export class Board3D {
   }
 
   destroy() {
-    clearTimeout(this.flashT);
+    clearTimeout(this.flashT); clearTimeout(this.wheelT); cancelAnimationFrame(this.raf); cancelAnimationFrame(this.slideRaf);
+    this.map = this.board = null; this.container.style.background = '';
     this.renderer.setAnimationLoop(null);
     this.ro.disconnect();
-    this.controls.dispose();
+    this.controls?.dispose();
     this.renderer.dispose(); this.renderer.forceContextLoss();
-    this.renderer.domElement.remove();
+    this.el.remove();
   }
 
   // ------------------------------------------------ static island
   buildStatic(board) {
     const g = this.staticG;
     g.clear();
+    this.artReady = false; this.art = []; // pictures still being painted
     const V = board.vertices;
     const xs = V.map((v) => v.x), zs = V.map((v) => v.y);
     this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2);
@@ -332,7 +461,7 @@ export class Board3D {
       const seed = hx.id * 7919 + hx.terrain.length * 131 + Math.round(hx.x * 100) * 3 + Math.round(hx.y * 100);
       const tex = canvasTex(512, 512, (c, w, h) => { c.fillStyle = BASE_COLORS[hx.terrain]; c.fillRect(0, 0, w, h); });
       const img = new Image();
-      img.onload = () => { tex.image.getContext('2d').drawImage(img, 0, 0, 512, 512); tex.needsUpdate = true; this.dirty = true; };
+      this.whenPainted(img, () => { tex.image.getContext('2d').drawImage(img, 0, 0, 512, 512); tex.needsUpdate = true; });
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
         `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2" width="512" height="512">${BoardArt.defs()}${BoardArt.paint[hx.terrain](BoardArt.rng(seed), true)}</svg>`);
       tex.repeat.set(0.5, 0.5); tex.offset.set(0.5, 0.5);
@@ -343,6 +472,12 @@ export class Board3D {
     }
     for (const b of Object.values(B)) b.build(g);
     for (const p of board.ports) this.addShip(p, board, g, RI);
+    const art = this.art;
+    Promise.all(art).then(() => { if (art === this.art && this.board) { this.artReady = true; this.dirty = true; } });
+  }
+  // Runs draw once the picture has loaded. The flat map waits for all of them, so it isn't drawn again for every single one.
+  whenPainted(img, draw) {
+    this.art.push(new Promise((done) => { img.onload = () => { draw(); if (!this.flat) this.dirty = true; done(); }; img.onerror = done; }));
   }
 
   decorate(hx, r, B) {
@@ -445,7 +580,7 @@ export class Board3D {
     });
     if (!any) { // same drawing as on the cards
       const img = new Image();
-      img.onload = () => { const c = sailTex.image.getContext('2d'); c.drawImage(img, 72, 9, 112, 112); sailTex.needsUpdate = true; this.dirty = true; };
+      this.whenPainted(img, () => { sailTex.image.getContext('2d').drawImage(img, 72, 9, 112, 112); sailTex.needsUpdate = true; });
       img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="112" height="112">${document.getElementById('i-' + p.type).innerHTML}</svg>`);
     }
     const sail = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.52), new THREE.MeshBasicMaterial({ map: sailTex, side: THREE.DoubleSide, toneMapped: false }));
@@ -466,8 +601,15 @@ export class Board3D {
     const V = b.vertices, L = S.legal || { settlements: [], roads: [], cities: [], hexes: [] };
     const colorOf = (pid) => (S.players.find((p) => p.id === pid) || {}).color || '#999';
     const D = this.dynG, P = this.pickG, sh = this.shared;
+    const roll = S.dice && S.subphase === 'actions' ? `${S.turnNumber}:${S.dice}` : null;
+    // most messages (chat, trades, cards) don't change the board, so there is nothing to draw
+    const pieces = JSON.stringify([key, S.roads, Object.entries(S.buildings).map(([v, x]) => [v, x.owner, x.type]), S.robberHex, S.players.map((p) => p.color)]);
+    const look = JSON.stringify([pieces, roll, mode, pending, !!this.insets, mode && L]);
+    if (look === this.look) return;
+    if (pieces !== this.pieces) this.renderer.shadowMap.needsUpdate = true;
+    this.look = look; this.pieces = pieces;
     D.clear(); P.clear();
-    this.redraw();
+    this.dirty = true;
     const add = (m, grp = D) => { m.castShadow = true; m.receiveShadow = true; grp.add(m); return m; };
 
     for (const [eid, pid] of Object.entries(S.roads)) {
@@ -492,8 +634,7 @@ export class Board3D {
       D.add(grp);
     }
     // light up the tiles that match the roll for a moment
-    const roll = S.dice && S.subphase === 'actions' ? `${S.turnNumber}:${S.dice}` : null;
-    if (roll && roll !== this.lastRoll) { this.flashUntil = performance.now() + 2500; clearTimeout(this.flashT); this.flashT = setTimeout(() => { D.remove(this.flashG); this.redraw(); }, 2500); }
+    if (roll && roll !== this.lastRoll) { this.flashUntil = performance.now() + 2500; clearTimeout(this.flashT); this.flashT = setTimeout(() => { D.remove(this.flashG); this.dirty = true; }, 2500); }
     this.lastRoll = roll || this.lastRoll;
     this.flashG = new THREE.Group();
     if (roll && performance.now() < this.flashUntil) for (const hx of b.hexes) if (hx.number === S.dice[0] + S.dice[1] && hx.id !== S.robberHex) {

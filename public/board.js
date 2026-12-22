@@ -177,12 +177,13 @@ const BoardArt = (() => {
       <path d="M0,-.62 L.2,-.56 L0,-.5 Z" fill="#c0392b"/>
       <path d="M-.36,-.48 Q0,-.4 .36,-.48 L.33,.04 Q0,.11 -.33,.04 Z" fill="#f6ecd4" stroke="#9b8456" stroke-width=".025"/>
       ${label}
-      <text x="0" y="-.02" font-size=".17" font-weight="800" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" fill="#2b1d0e">${p.ratio}:1</text>
+      <text x="0" y=".025" font-size=".17" font-weight="800" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" fill="#2b1d0e">${p.ratio}:1</text>
     </g>`;
   }
 
   // Static layer: sea, coast, painted tiles, harbours, number tokens.
-  function staticLayer(board, RI) {
+  // soft: let the sea fade out at the edges (phones, where the board has no frame)
+  function staticLayer(board, RI, soft = false) {
     const V = board.vertices;
     const xs = V.map((v) => v.x), ys = V.map((v) => v.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -190,8 +191,10 @@ const BoardArt = (() => {
     const vb = { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 };
     const poly = (hx, k) => hx.vertices.map((v) => `${f((V[v].x - hx.x) * k + hx.x)},${f((V[v].y - hx.y) * k + hx.y)}`).join(' ');
     let s = defs();
+    if (soft) s += `<filter id="f-fade" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation=".28"/></filter><mask id="m-fade" maskUnits="userSpaceOnUse" x="${vb.x}" y="${vb.y}" width="${vb.w}" height="${vb.h}"><rect x="${vb.x + 0.6}" y="${vb.y + 0.6}" width="${vb.w - 1.2}" height="${vb.h - 1.2}" rx="1.5" fill="#fff" filter="url(#f-fade)"/></mask><g mask="url(#m-fade)">`;
     s += `<rect x="${f(vb.x + 0.08)}" y="${f(vb.y + 0.08)}" width="${f(vb.w - 0.16)}" height="${f(vb.h - 0.16)}" rx=".35" fill="url(#g-sea)" filter="url(#f-water)"/>`;
     s += `<rect x="${f(vb.x + 0.08)}" y="${f(vb.y + 0.08)}" width="${f(vb.w - 0.16)}" height="${f(vb.h - 0.16)}" rx=".35" fill="url(#p-waves)"/>`;
+    if (soft) s += '</g>';
     // shallows, beach and tile frame
     s += `<g filter="url(#f-rough)">${board.hexes.map((hx) => `<polygon points="${poly(hx, 1.42)}" fill="#7fd0f0" opacity=".55"/>`).join('')}</g>`;
     s += `<g filter="url(#f-rough)">${board.hexes.map((hx) => `<polygon points="${poly(hx, 1.27)}" fill="#ecd29a"/>`).join('')}</g>`;
@@ -239,8 +242,10 @@ const BoardArt = (() => {
   }
   function road(a, c, color) {
     const x1 = f(a.x + (c.x - a.x) * 0.16), y1 = f(a.y + (c.y - a.y) * 0.16), x2 = f(a.x + (c.x - a.x) * 0.84), y2 = f(a.y + (c.y - a.y) * 0.84);
-    return `<g filter="url(#f-soft)" pointer-events="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#151515" stroke-width=".28" stroke-linecap="round"/>
-      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width=".19" stroke-linecap="round"/></g>
+    // no filter here: browsers don't draw a filtered shape without width, which made every vertical road invisible
+    return `<line x1="${x1 + 0.02}" y1="${y1 + 0.045}" x2="${x2 + 0.02}" y2="${y2 + 0.045}" stroke="#000" stroke-width=".29" stroke-linecap="round" opacity=".35" pointer-events="none"/>
+      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#151515" stroke-width=".28" stroke-linecap="round" pointer-events="none"/>
+      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width=".19" stroke-linecap="round" pointer-events="none"/>
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#fff" stroke-width=".045" stroke-linecap="round" opacity=".3" pointer-events="none"/>`;
   }
   function robber(hx) {
