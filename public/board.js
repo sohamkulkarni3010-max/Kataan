@@ -168,14 +168,15 @@ const BoardArt = (() => {
   function ship(p, RI, V, board) {
     const e = board.edges[p.edge], mx = (V[e.v[0]].x + V[e.v[1]].x) / 2, my = (V[e.v[0]].y + V[e.v[1]].y) / 2;
     p = { ...p, x: f(mx + (p.x - mx) * 1.6), y: f(my + (p.y - my) * 1.6) };
-    const label = p.type === 'any' ? '<tspan font-size=".2" fill="#2a4fa8" font-weight="800">?</tspan>' : RI[p.type].icon;
+    const label = p.type === 'any' ? '<text x="0" y="-.22" font-size=".28" fill="#2a4fa8" font-weight="800" text-anchor="middle" dominant-baseline="middle">?</text>'
+      : `<rect x="-.17" y="-.42" width=".34" height=".3" rx=".05" fill="${RI[p.type].color}"/><use href="#i-${p.type}" x="-.14" y="-.41" width=".28" height=".28"/>`;
     return `<g transform="translate(${p.x},${p.y}) scale(1.2)" filter="url(#f-soft)">
       <path d="M-.55,.12 L.55,.12 L.4,.33 L-.42,.33 Z" fill="#7a4b24" stroke="#3b220e" stroke-width=".03"/>
       <path d="M-.5,.18 L.5,.18" stroke="#c99a5a" stroke-width=".025"/>
       <line x1="0" y1=".14" x2="0" y2="-.62" stroke="#4a2f17" stroke-width=".04"/>
       <path d="M0,-.62 L.2,-.56 L0,-.5 Z" fill="#c0392b"/>
       <path d="M-.36,-.48 Q0,-.4 .36,-.48 L.33,.04 Q0,.11 -.33,.04 Z" fill="#f6ecd4" stroke="#9b8456" stroke-width=".025"/>
-      <text x="0" y="-.24" font-size=".24" text-anchor="middle" dominant-baseline="middle">${label}</text>
+      ${label}
       <text x="0" y="-.02" font-size=".17" font-weight="800" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" fill="#2b1d0e">${p.ratio}:1</text>
     </g>`;
   }

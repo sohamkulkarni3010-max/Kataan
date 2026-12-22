@@ -13,6 +13,7 @@ export class SvgBoard {
     svg.addEventListener('wheel', (e) => { if (!this.vb) return; e.preventDefault(); this.zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
     svg.addEventListener('pointerdown', (e) => {
       ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.touch = e.pointerType === 'touch';
       this.dragMoved = false; start = { x: e.clientX, y: e.clientY };
       if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = { d: Math.hypot(a.x - b.x, a.y - b.y), z: this.view.z }; }
     });
@@ -33,10 +34,15 @@ export class SvgBoard {
     window.addEventListener('pointercancel', this.onUp);
     svg.addEventListener('click', (e) => {
       if (this.dragMoved) { this.dragMoved = false; return; }
-      const t = e.target.closest('[data-v],[data-e],[data-h]');
+      let t = e.target.closest('[data-v],[data-e],[data-h]');
+      const touch = this.touch, spots = touch ? [...svg.querySelectorAll('.spot,.espot')] : [];
+      if (spots.length) { // a finger picks the nearest spot
+        const near = spots.map((s) => { const r = s.getBoundingClientRect(); return { s, d: Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY) }; }).sort((a, b) => a.d - b.d)[0];
+        t = near.d < 32 ? near.s : null;
+      }
       if (!t) return;
-      if (t.dataset.e !== undefined) this.onPick({ kind: 'e', id: +t.dataset.e });
-      else if (t.dataset.v !== undefined) this.onPick({ kind: 'v', id: +t.dataset.v });
+      if (t.dataset.e !== undefined) this.onPick({ kind: 'e', id: +t.dataset.e, touch });
+      else if (t.dataset.v !== undefined) this.onPick({ kind: 'v', id: +t.dataset.v, touch });
       else this.onPick({ kind: 'h', id: +t.dataset.h });
     });
   }
@@ -52,7 +58,15 @@ export class SvgBoard {
     const w = this.vb.w / this.view.z, h = this.vb.h / this.view.z;
     return 1 / Math.min(this.svg.clientWidth / w, this.svg.clientHeight / h);
   }
+  setInsets(ins) {
+    const k = JSON.stringify(ins);
+    if (k === this.insKey) return;
+    this.insKey = k;
+    const i = ins || { top: 0, right: 0, bottom: 0, left: 0 }; // keep clear of the phone interface
+    Object.assign(this.svg.style, { position: 'absolute', left: `${i.left}px`, top: `${i.top}px`, width: `calc(100% - ${i.left + i.right}px)`, height: `calc(100% - ${i.top + i.bottom}px)`, overflow: 'visible' });
+  }
   zoom(k) { this.view.z *= k; this.apply(); }
+  moved() { return this.view.z > 1.01; }
   reset() { if (!this.vb) return; this.view = { z: 1, cx: this.vb.x + this.vb.w / 2, cy: this.vb.y + this.vb.h / 2 }; this.apply(); }
   destroy() {
     window.removeEventListener('pointermove', this.onMove);
@@ -60,7 +74,8 @@ export class SvgBoard {
     window.removeEventListener('pointercancel', this.onUp);
     this.svg.remove();
   }
-  update(S, mode) {
+  update(S, mode, pending = null) {
+    const chosen = (k, id) => (pending && pending.kind === k && pending.id === id ? ' chosen' : '');
     const b = S.board, V = b.vertices, L = S.legal || { settlements: [], roads: [], cities: [], hexes: [] };
     const key = S.code + ':' + b.hexes.map((h) => h.terrain + h.number).join(',');
     if (key !== this.key) {
@@ -80,10 +95,10 @@ export class SvgBoard {
     out += BoardArt.robber(b.hexes[S.robberHex]);
     if (mode === 'road') for (const eid of L.roads) {
       const [a, c] = b.edges[eid].v.map((i) => V[i]);
-      out += `<line class="espot" data-e="${eid}" x1="${a.x + (c.x - a.x) * 0.2}" y1="${a.y + (c.y - a.y) * 0.2}" x2="${a.x + (c.x - a.x) * 0.8}" y2="${a.y + (c.y - a.y) * 0.8}"/>`;
+      out += `<line class="espot${chosen('e', eid)}" data-e="${eid}" x1="${a.x + (c.x - a.x) * 0.2}" y1="${a.y + (c.y - a.y) * 0.2}" x2="${a.x + (c.x - a.x) * 0.8}" y2="${a.y + (c.y - a.y) * 0.8}"/>`;
     }
-    if (mode === 'settlement') for (const vid of L.settlements) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".21"/>`;
-    if (mode === 'city') for (const vid of L.cities) out += `<circle class="spot" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".42" fill-opacity=".5"/>`;
+    if (mode === 'settlement') for (const vid of L.settlements) out += `<circle class="spot${chosen('v', vid)}" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".21"/>`;
+    if (mode === 'city') for (const vid of L.cities) out += `<circle class="spot${chosen('v', vid)}" data-v="${vid}" cx="${V[vid].x}" cy="${V[vid].y}" r=".42" fill-opacity=".5"/>`;
     this.svg.querySelector('.dyn').innerHTML = out;
   }
 }

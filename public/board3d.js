@@ -66,7 +66,7 @@ export class Board3D {
     this.container = container; this.onPick = onPick; this.RI = RI;
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, small ? 1.5 : 2));
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
     r.domElement.className = 'board3d';
@@ -79,8 +79,9 @@ export class Board3D {
     const controls = this.controls = new OrbitControls(this.camera, r.domElement);
     controls.enableDamping = true; controls.dampingFactor = 0.12;
     controls.maxPolarAngle = 72 * DEG; controls.minPolarAngle = 0;
-    controls.minDistance = 3; controls.maxDistance = 32;
+    controls.minDistance = 3; controls.maxDistance = 60;
     controls.screenSpacePanning = false;
+    controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN }; // fingers move and zoom the map, never tilt it
 
     scene.add(new THREE.HemisphereLight('#e3f1ff', '#7a6236', 1.15));
     const sun = this.sun = new THREE.DirectionalLight('#fff1d8', 2.4);
@@ -96,16 +97,17 @@ export class Board3D {
     this.shared = this.makeShared();
     this.raycaster = new THREE.Raycaster();
     this.userMoved = false;
-    controls.addEventListener('start', () => { this.userMoved = true; });
-    controls.addEventListener('change', () => { this.dirty = true; });
+    controls.addEventListener('start', () => { this.touching = true; });
+    controls.addEventListener('end', () => { this.touching = false; });
+    controls.addEventListener('change', () => { if (this.touching) this.userMoved = true; this.keepInView(); this.dirty = true; });
 
     // click vs drag
     let down = null;
-    r.domElement.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+    r.domElement.addEventListener('pointerdown', (e) => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
     r.domElement.addEventListener('pointerup', (e) => {
       if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 7) return;
       const hit = this.hitTest(e);
-      if (hit) this.onPick(hit);
+      if (hit) this.onPick({ ...hit, touch: e.pointerType === 'touch' });
     });
     r.domElement.addEventListener('pointermove', (e) => {
       if (e.buttons) return;
@@ -130,6 +132,8 @@ export class Board3D {
       new THREE.Vector2(0.07, 0.2), new THREE.Vector2(0.11, 0.27), new THREE.Vector2(0.06, 0.3), new THREE.Vector2(0, 0.31)], 24);
     return {
       pickMat,
+      glowMat: new THREE.MeshBasicMaterial({ color: '#ffe066', depthTest: false, transparent: true, opacity: 0.95, toneMapped: false }),
+      chosenMat: new THREE.MeshBasicMaterial({ color: '#ffd21f', depthTest: false, toneMapped: false }),
       box: new THREE.BoxGeometry(1, 1, 1),
       roof, cityRoof, pawn,
       head: new THREE.SphereGeometry(0.085, 20, 14),
@@ -156,7 +160,57 @@ export class Board3D {
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     if (this.board && !this.userMoved) this.fit();
   }
+  // Space covered by the interface on phones: { top, right, bottom, left } in pixels, or null for the desktop layout.
+  setInsets(ins) {
+    const k = JSON.stringify(ins);
+    if (k === this.insKey) return;
+    this.insKey = k; this.insets = ins;
+    if (this.board && !this.userMoved) this.fit();
+  }
+  // Phones: find the closest camera distance that shows the whole island and its ships inside the free space.
+  fitInside(ins) {
+    const W = this.container.clientWidth || 1, H = this.container.clientHeight || 1;
+    const fw = Math.max(80, W - ins.left - ins.right), fh = Math.max(80, H - ins.top - ins.bottom);
+    const cam = this.camera, c = this.center, v = new THREE.Vector3();
+    let el = 76 * DEG;
+    cam.clearViewOffset();
+    const place = (d) => {
+      cam.position.set(c.x, d * Math.sin(el), c.z + d * Math.cos(el)); cam.lookAt(c.x, 0.15, c.z); cam.updateMatrixWorld();
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of this.outline) {
+        v.copy(p).project(cam);
+        const x = (v.x + 1) / 2 * W, y = (1 - v.y) / 2 * H;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+      return { x0, x1, y0, y1 };
+    };
+    const closest = () => {
+      let lo = 4, hi = 60;
+      for (let i = 0; i < 20; i++) { const d = (lo + hi) / 2, b = place(d); if (b.x1 - b.x0 <= fw - 6 && b.y1 - b.y0 <= fh - 6) hi = d; else lo = d; }
+      return hi;
+    };
+    // look from almost straight above; tilt more only when that makes the island clearly bigger
+    let hi = closest(), best = el;
+    for (const deg of [70, 64, 58]) { el = deg * DEG; const d = closest(); if (d < hi * 0.97) { hi = d; best = el; } }
+    el = best;
+    const b = place(hi);
+    cam.setViewOffset(W, H, (b.x0 + b.x1) / 2 - (ins.left + fw / 2), (b.y0 + b.y1) / 2 - (ins.top + fh / 2), W, H);
+    this.controls.target.set(c.x, 0.15, c.z);
+    this.setFog(hi);
+    this.controls.update(); this.dirty = true;
+  }
+  setFog(d) { this.scene.fog.near = Math.max(22, d * 1.4); this.scene.fog.far = Math.max(55, d * 3); }
+  // Dragging can't lose the island off the screen.
+  keepInView() {
+    if (!this.center) return;
+    const t = this.controls.target, dx = t.x - this.center.x, dz = t.z - this.center.z, len = Math.hypot(dx, dz), max = this.radius * 0.8;
+    if (len <= max) return;
+    const mx = dx * (max / len - 1), mz = dz * (max / len - 1);
+    t.x += mx; t.z += mz; this.camera.position.x += mx; this.camera.position.z += mz;
+  }
   fit() {
+    if (this.insets) return this.fitInside(this.insets);
+    this.camera.clearViewOffset(); this.setFog(0);
     const c = this.center, R = this.radius;
     const t = Math.tan((this.camera.fov / 2) * DEG);
     const portrait = this.camera.aspect < 0.85;
@@ -175,10 +229,15 @@ export class Board3D {
     this.camera.position.copy(this.controls.target).add(off.setLength(len));
     this.userMoved = true; this.controls.update();
   }
+  moved() { return this.userMoved; }
   reset() { this.userMoved = false; this.fit(); }
 
   hitTest(e) {
     if (!this.pickG.children.length) return null;
+    if (e.pointerType === 'touch') { // a finger picks the nearest spot, it doesn't have to hit it exactly
+      const near = this.pickPoints().filter((p) => p.kind !== 'h').map((p) => ({ p, d: Math.hypot(p.x - e.clientX, p.y - e.clientY) })).sort((a, c) => a.d - c.d)[0];
+      if (near) return near.d < 32 ? { kind: near.p.kind, id: near.p.id } : null;
+    }
     const rect = this.renderer.domElement.getBoundingClientRect();
     const p = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(p, this.camera);
@@ -210,6 +269,7 @@ export class Board3D {
   }
 
   destroy() {
+    clearTimeout(this.flashT);
     this.renderer.setAnimationLoop(null);
     this.ro.disconnect();
     this.controls.dispose();
@@ -226,6 +286,7 @@ export class Board3D {
     this.center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, 0, (Math.min(...zs) + Math.max(...zs)) / 2);
     this.radius = Math.max(...V.map((v) => Math.hypot(v.x - this.center.x, v.y - this.center.z))) + 1.1;
     const R = this.radius + 1;
+    this.outline = V.map((v) => new THREE.Vector3(v.x, TOP, v.y));
     Object.assign(this.sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 1, far: 50 });
     this.sun.position.set(this.center.x - 6, 14, this.center.z + 7);
     this.sun.target.position.copy(this.center);
@@ -235,13 +296,13 @@ export class Board3D {
     const waves = canvasTex(256, 256, (c, w, h) => {
       c.fillStyle = '#2b84c2'; c.fillRect(0, 0, w, h);
       c.strokeStyle = 'rgba(210,240,255,.35)'; c.lineWidth = 3;
-      for (let i = 0; i < 26; i++) {
+      for (let i = 0; i < (this.insets ? 9 : 26); i++) { // calmer water on small screens
         const x = Math.random() * w, y = Math.random() * h;
         c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 14, y - 8, x + 28, y); c.quadraticCurveTo(x + 42, y + 8, x + 56, y); c.stroke();
       }
     });
-    waves.wrapS = waves.wrapT = THREE.RepeatWrapping; waves.repeat.set(26, 26);
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(90, 90).rotateX(-Math.PI / 2), mat('#ffffff', { map: waves, roughness: 0.35 }));
+    waves.wrapS = waves.wrapT = THREE.RepeatWrapping; waves.repeat.set(52, 52);
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(180, 180).rotateX(-Math.PI / 2), mat('#ffffff', { map: waves, roughness: 0.35 }));
     sea.position.set(this.center.x, 0, this.center.z); sea.receiveShadow = true; g.add(sea);
 
     const shallowGeo = new THREE.CircleGeometry(1.42, 6).rotateX(-Math.PI / 2).rotateY(Math.PI / 6);
@@ -348,15 +409,18 @@ export class Board3D {
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.05, 40), mat('#e8dbbd', { depthTest: false }));
     body.renderOrder = 2; // numbers always stay readable in front of the scenery
     body.position.set(hx.x, TOP + 0.025, hx.y); body.castShadow = true; g.add(body);
+    if (this.insets) body.scale.set(1.12, 1, 1.12);
     const face = new THREE.Mesh(new THREE.CircleGeometry(0.37, 40).rotateX(-Math.PI / 2), mat('#ffffff', { map: tex, roughness: 0.7, depthTest: false }));
+    if (this.insets) face.scale.set(1.12, 1, 1.12);
     face.renderOrder = 3;
     face.position.set(hx.x, TOP + 0.051, hx.y); g.add(face);
   }
 
   addShip(p, board, g, RI) {
     const V = board.vertices, e = board.edges[p.edge];
+    const out = this.insets ? 1.25 : 1.55; // ships sit closer on phones, leaving more room for the island
     const mx = (V[e.v[0]].x + V[e.v[1]].x) / 2, mz = (V[e.v[0]].y + V[e.v[1]].y) / 2;
-    const sx = mx + (p.x - mx) * 1.55, sz = mz + (p.y - mz) * 1.55;
+    const sx = mx + (p.x - mx) * out, sz = mz + (p.y - mz) * out;
     // piers to the two harbour corners
     for (const vid of e.v) {
       const v = V[vid], dx = sx - v.x, dz = sz - v.y, len = Math.hypot(dx, dz) * 0.8;
@@ -370,26 +434,32 @@ export class Board3D {
     const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(hullShape, { depth: 0.18, bevelEnabled: false }).translate(0, -0.03, -0.09), mat('#7a4b24'));
     const deck = new THREE.Mesh(this.shared.box, mat('#a8743f')); deck.scale.set(0.7, 0.02, 0.17); deck.position.y = 0.1;
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 1.12, 8), mat('#4a2f17')); mast.position.set(0, 0.66, -0.03);
-    const label = p.type === 'any' ? '?' : RI[p.type].icon;
+    const any = p.type === 'any';
     const sailTex = canvasTex(256, 220, (c, w, h) => {
       c.fillStyle = '#f6ecd4'; c.fillRect(0, 0, w, h);
+      if (!any) { c.fillStyle = RI[p.type].color; c.fillRect(0, 0, w, h * 0.58); }
       c.strokeStyle = '#a58c5c'; c.lineWidth = 8; c.strokeRect(4, 4, w - 8, h - 8);
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.font = p.type === 'any' ? 'bold 110px Georgia, serif' : '104px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
-      c.fillStyle = '#2a4fa8'; c.fillText(label, w / 2, h * 0.36);
+      if (any) { c.font = 'bold 120px Georgia, serif'; c.fillStyle = '#2a4fa8'; c.fillText('?', w / 2, h * 0.34); }
       c.font = 'bold 88px Georgia, serif'; c.fillStyle = '#2b1d0e'; c.fillText(`${p.ratio}:1`, w / 2, h * 0.78);
     });
+    if (!any) { // same drawing as on the cards
+      const img = new Image();
+      img.onload = () => { const c = sailTex.image.getContext('2d'); c.drawImage(img, 72, 9, 112, 112); sailTex.needsUpdate = true; this.dirty = true; };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="112" height="112">${document.getElementById('i-' + p.type).innerHTML}</svg>`);
+    }
     const sail = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.52), new THREE.MeshBasicMaterial({ map: sailTex, side: THREE.DoubleSide, toneMapped: false }));
-    sail.position.set(0, 0.85, 0.2); sail.rotation.x = -0.6; // lean back so the harbour rate faces the player
+    sail.position.set(0, 0.85, 0.2); sail.rotation.x = this.insets ? -1 : -0.6; // lean back so the harbour rate faces the player
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.07), mat('#c0392b', { side: THREE.DoubleSide })); flag.position.set(0.07, 1.18, -0.03);
-    for (const m of [hull, deck, mast, sail, flag]) { m.castShadow = true; ship.add(m); }
+    for (const m of [hull, deck, mast, sail, flag]) { m.castShadow = !this.insets; ship.add(m); }
+    for (const dx of [-0.42, 0.42]) this.outline.push(new THREE.Vector3(sx + dx, 0, sz + 0.2), new THREE.Vector3(sx + dx, 1.3, sz));
     ship.position.set(sx, 0, sz);
     ship.scale.setScalar(1.15);
     g.add(ship);
   }
 
   // ------------------------------------------------ pieces & highlights
-  update(S, mode) {
+  update(S, mode, pending = null) {
     const b = S.board;
     const key = S.code + ':' + b.hexes.map((h) => h.terrain + h.number).join(',');
     if (key !== this.key) { this.key = key; this.board = b; this.buildStatic(b); this.userMoved = false; this.fit(); }
@@ -421,6 +491,15 @@ export class Board3D {
       grp.position.set(v.x, TOP, v.y);
       D.add(grp);
     }
+    // light up the tiles that match the roll for a moment
+    const roll = S.dice && S.subphase === 'actions' ? `${S.turnNumber}:${S.dice}` : null;
+    if (roll && roll !== this.lastRoll) { this.flashUntil = performance.now() + 2500; clearTimeout(this.flashT); this.flashT = setTimeout(() => { D.remove(this.flashG); this.redraw(); }, 2500); }
+    this.lastRoll = roll || this.lastRoll;
+    this.flashG = new THREE.Group();
+    if (roll && performance.now() < this.flashUntil) for (const hx of b.hexes) if (hx.number === S.dice[0] + S.dice[1] && hx.id !== S.robberHex) {
+      const m = new THREE.Mesh(sh.hexRing, sh.glowMat); m.renderOrder = 4; m.position.set(hx.x, TOP + 0.05, hx.y); this.flashG.add(m);
+    }
+    D.add(this.flashG);
     const rh = b.hexes[S.robberHex];
     const robber = new THREE.Group();
     add(new THREE.Mesh(sh.pawn, sh.dark), robber);
@@ -429,7 +508,7 @@ export class Board3D {
     robber.children.forEach((m) => { m.renderOrder = 4; });
     D.add(robber);
 
-    const pickMesh = (geo, data) => { const m = new THREE.Mesh(geo, sh.pickMat); m.userData = data; m.renderOrder = 5; P.add(m); return m; };
+    const pickMesh = (geo, data) => { const m = new THREE.Mesh(geo, sh.pickMat); m.userData = data; m.renderOrder = 5; if (this.insets && geo !== sh.box && data.kind !== 'h') m.scale.setScalar(1.3); if (pending && pending.kind === data.kind && pending.id === data.id) { m.material = sh.chosenMat; m.renderOrder = 7; if (data.kind === 'v') m.scale.setScalar(mode === 'city' ? 1.3 : 1.9); } P.add(m); return m; };
     if (mode === 'settlement') for (const vid of L.settlements) pickMesh(sh.spot, { kind: 'v', id: vid }).position.set(V[vid].x, TOP + 0.1, V[vid].y);
     if (mode === 'city') for (const vid of L.cities) pickMesh(sh.ring, { kind: 'v', id: vid }).position.set(V[vid].x, TOP + 0.08, V[vid].y);
     if (mode === 'road') for (const eid of L.roads) {

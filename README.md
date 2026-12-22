@@ -12,6 +12,7 @@ An online multiplayer island trading and building game for **2–6 players**. Co
 - Full rules: setup in snake order, dice production, the Raider on a 7 (discard, move, steal), harbours (3:1 and 2:1), bank trades, player-to-player trade offers, development cards (Knight, Road Building, Year of Plenty, Monopoly, Victory Point), Longest Road and Largest Army.
 - **3D board** (drawn with three.js): mountains, forests, brick piles, sheep, ships, houses and roads. Drag to turn it, scroll or pinch to zoom, or press **2D** for a flat board that is lighter on older devices.
 - Works on phones, tablets and desktops, and can be installed as an app ("Add to Home Screen" / "Install app").
+- On phones the game is one full screen: bank and players on top, your cards and big buttons at the bottom, with log, chat and trading in pop-up panels. Tap a spot once to choose it and again (or **Build**) to confirm; drag to move the map and pinch to zoom.
 - Refreshing or reconnecting keeps your seat.
 - In-game chat and a game log.
 - All rules run on the server, so players can't cheat from their browser and can't see other players' hands.

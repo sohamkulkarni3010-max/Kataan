@@ -2,18 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Hexhaven – online island trading game</title>
 <meta name="theme-color" content="#0f3d5e">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hexhaven">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
 { "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }
 </script>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-timber" viewBox="0 0 32 32"><rect x="4" y="17" width="21" height="9" rx="4.5" fill="#6e4322"/><ellipse cx="25" cy="21.5" rx="3.6" ry="4.5" fill="#eec48a"/><ellipse cx="25" cy="21.5" rx="1.5" ry="2" fill="none" stroke="#a86f38"/><rect x="7" y="7" width="21" height="9" rx="4.5" fill="#8a5730"/><ellipse cx="7.4" cy="11.5" rx="3.6" ry="4.5" fill="#f3d09c"/><ellipse cx="7.4" cy="11.5" rx="1.5" ry="2" fill="none" stroke="#a86f38"/><path d="M14 10h8M13 13h6M9 21h9" stroke="#5a3519" stroke-width="1.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-clay" viewBox="0 0 32 32"><g fill="#ffe3cf" stroke="#8f3413" stroke-width="1.2" stroke-linejoin="round"><path d="M3 19h12v7H3zM17 19h12v7H17z"/><path d="M10 11h12v7H10z"/></g><path d="M3 24h12M17 24h12M10 16h12" stroke="#e9ab87" stroke-width="1.6"/></symbol>
+  <symbol id="i-wool" viewBox="0 0 32 32"><circle cx="16" cy="17" r="10.500" fill="#fffdf5"/><path d="M7.500 12c5 .5 10 4.500 12.500 14M10 9c6 1 11 6 13.500 14M14.500 6.800c5 1.500 9 5 11.500 10.200M7 21c5-6 11-9 17-10M10 25c4-5 9-8.500 16-10" fill="none" stroke="#b9c8a0" stroke-width="1.300"/><path d="M24 25c2 2.500 3.500 2 5 1" fill="none" stroke="#fffdf5" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-grain" viewBox="0 0 32 32"><path d="M16 29V13" stroke="#7a5200" stroke-width="2" stroke-linecap="round"/><g fill="#fff3c4" stroke="#a87400" stroke-width=".8"><ellipse cx="16" cy="6.500" rx="2.600" ry="4.300"/><ellipse cx="11.300" cy="11" rx="2.400" ry="4.200" transform="rotate(-28 11.300 11)"/><ellipse cx="20.700" cy="11" rx="2.400" ry="4.200" transform="rotate(28 20.700 11)"/><ellipse cx="10.900" cy="17.500" rx="2.400" ry="4.200" transform="rotate(-28 10.900 17.500)"/><ellipse cx="21.100" cy="17.500" rx="2.400" ry="4.200" transform="rotate(28 21.100 17.500)"/></g></symbol>
+  <symbol id="i-stone" viewBox="0 0 32 32"><path d="M4 25l3.500-11L15 8l7 4 6 13z" fill="#dfe6ec"/><path d="M15 8l-2.500 8L4 25l3.500-11z" fill="#f8fbfd"/><path d="M12.500 16l9-4L28 25H16z" fill="#b9c4ce"/><path d="M12.500 16L16 25H4z" fill="#cfd8df"/></symbol>
+  <symbol id="i-dev" viewBox="0 0 32 32"><path d="M8 5h15a3 3 0 0 1 3 3v2h-5v14a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-2h4z" fill="#fff"/><path d="M12 11h6M12 15h6M12 19h4" stroke="#7c3aed" stroke-width="1.800" stroke-linecap="round"/></symbol>
+  <symbol id="i-cards" viewBox="0 0 32 32"><rect x="5" y="8" width="13" height="18" rx="2.500" transform="rotate(-10 11 17)" fill="currentColor" opacity=".6"/><rect x="13" y="7" width="13" height="18" rx="2.500" transform="rotate(8 19 16)" fill="currentColor"/></symbol>
+  <symbol id="i-road" viewBox="0 0 32 32"><path d="M5 22.500L23.500 5.500l4 4.500L9 27z" fill="currentColor" stroke="rgba(0,0,0,.45)" stroke-width="1.300" stroke-linejoin="round"/></symbol>
+  <symbol id="i-house" viewBox="0 0 32 32"><path d="M5 15L16 5l11 10v12H5z" fill="currentColor" stroke="rgba(0,0,0,.45)" stroke-width="1.300" stroke-linejoin="round"/><path d="M5 15L16 5l11 10z" fill="rgba(0,0,0,.25)"/><rect x="13.500" y="19" width="5" height="8" fill="rgba(0,0,0,.35)"/></symbol>
+  <symbol id="i-city" viewBox="0 0 32 32"><path d="M3 11l6-7 6 7v5h14v12H3z" fill="currentColor" stroke="rgba(0,0,0,.45)" stroke-width="1.300" stroke-linejoin="round"/><path d="M3 11l6-7 6 7z" fill="rgba(0,0,0,.28)"/><path d="M7 15h4v4H7zM18 20h3v4h-3zM24 20h3v4h-3z" fill="rgba(0,0,0,.35)"/></symbol>
+  <symbol id="i-trade" viewBox="0 0 32 32"><path d="M4 12h18V7l7 7.500-7 7V17H4z" transform="translate(0 -3)" fill="#16a34a"/><path d="M28 20H10v-5l-7 7.500 7 7V25h18z" fill="#e4572e"/></symbol>
+  <symbol id="i-end" viewBox="0 0 32 32"><path d="M6 17l7 7L27 8" fill="none" stroke="currentColor" stroke-width="4.500" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-dice" viewBox="0 0 32 32"><rect x="5" y="5" width="22" height="22" rx="5" fill="currentColor"/><g fill="#ffb52e"><circle cx="11" cy="11" r="2.400"/><circle cx="21" cy="11" r="2.400"/><circle cx="16" cy="16" r="2.400"/><circle cx="11" cy="21" r="2.400"/><circle cx="21" cy="21" r="2.400"/></g></symbol>
+  <symbol id="i-sword" viewBox="0 0 32 32"><path d="M26 4l-1 6-12 12-3-3L22 5z" fill="currentColor"/><path d="M7 17l8 8M10 22l-5 5" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+  <symbol id="i-path" viewBox="0 0 32 32"><path d="M4 25l8-12 8 6 8-13" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-gift" viewBox="0 0 32 32"><path d="M5 12h22v5H5zM7 18h18v9H7z" fill="#fff"/><path d="M16 12v15M16 12c-8-1-7-8-3-7 2 .5 3 4 3 7zm0 0c8-1 7-8 3-7-2 .5-3 4-3 7z" fill="none" stroke="#ffb52e" stroke-width="2.200"/></symbol>
+  <symbol id="i-coins" viewBox="0 0 32 32"><g fill="#ffd45e" stroke="#a87400"><ellipse cx="16" cy="24" rx="9" ry="4"/><ellipse cx="16" cy="19" rx="9" ry="4"/><ellipse cx="16" cy="14" rx="9" ry="4"/><ellipse cx="16" cy="9" rx="9" ry="4"/></g></symbol>
+  <symbol id="i-star" viewBox="0 0 32 32"><path d="M16 4l3.700 7.900 8.300 1-6.200 5.900 1.700 8.700L16 23.200 8.500 27.500l1.700-8.700L4 12.900l8.300-1z" fill="#ffd45e"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 32 32"><path d="M16 4v5" stroke="currentColor" stroke-width="2.500"/><rect x="5" y="9" width="22" height="17" rx="5" fill="currentColor"/><circle cx="11.500" cy="17" r="2.600" fill="#fff"/><circle cx="20.500" cy="17" r="2.600" fill="#fff"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 32 32"><path d="M6 9h20M6 16h20M6 23h20" stroke="currentColor" stroke-width="3.200" stroke-linecap="round"/></symbol>
+  <symbol id="i-log" viewBox="0 0 32 32"><path d="M7 8h2M7 16h2M7 24h2M13 8h12M13 16h12M13 24h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 32 32"><path d="M8 5h16a4 4 0 0 1 4 4v9a4 4 0 0 1-4 4h-9l-7 6v-6a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4z" fill="currentColor"/></symbol>
+</defs></svg>
 
 <section id="home" class="screen">
   <div class="panel home-card">
@@ -46,19 +74,20 @@
 <section id="lobby" class="screen hidden">
   <div class="panel lobby-card">
     <h2>Room <span id="lobbyCode" class="code"></span></h2>
-    <p class="muted">Share this link with friends:</p>
-    <div class="row"><input id="shareLink" readonly><button id="copyBtn">Copy</button></div>
+    <div class="row share"><input id="shareLink" readonly aria-label="Invite link"><button id="copyBtn">Copy invite link</button></div>
     <h3>Players <span id="lobbyCount" class="muted"></span></h3>
     <ul id="lobbyPlayers" class="lobby-players"></ul>
     <button id="addBotBtn">🤖 Add a bot</button>
     <div id="colorPick" class="color-pick"></div>
     <h3>Game settings</h3>
     <div id="lobbySettings" class="settings"></div>
-    <div class="row">
-      <button id="leaveBtn">Leave</button>
-      <button id="startBtn" class="primary big grow">Start game</button>
+    <div class="lobby-foot">
+      <p id="lobbyHint" class="muted small"></p>
+      <div class="row">
+        <button id="leaveBtn" class="big">Leave</button>
+        <button id="startBtn" class="primary big grow">Start game</button>
+      </div>
     </div>
-    <p id="lobbyHint" class="muted small"></p>
   </div>
 </section>
 
@@ -66,6 +95,12 @@
   <main id="stage">
     <div id="boardHost"></div>
     <div id="topbar">
+      <div id="toprow" class="phone-only">
+        <button id="menuBtn" class="hudbtn" aria-label="Game menu"><svg class="ic"><use href="#i-menu"/></svg></button>
+        <div id="bankRow" aria-label="Cards left in the bank"></div>
+        <div id="goalChip"></div>
+      </div>
+      <div id="strip" class="phone-only"></div>
       <div id="banner"></div>
     </div>
     <div id="offerPop" class="hidden"></div>
@@ -75,15 +110,27 @@
       <button id="zoomFit" title="Reset view">⤢</button>
       <button id="viewBtn" title="Switch between 3D and 2D board">2D</button>
     </div>
+    <button id="logBtn" class="phone-only hudbtn" aria-label="Game log"><svg class="ic"><use href="#i-log"/></svg></button>
+    <button id="chatBtn" class="phone-only hudbtn" aria-label="Chat"><svg class="ic"><use href="#i-chat"/></svg><span id="chatDot"></span></button>
+    <button id="ticker" class="phone-only" aria-label="Open the game log"></button>
+    <div id="phoneDice" class="phone-only"></div>
+    <div id="timeBar" class="phone-only"></div>
     <footer id="dock"></footer>
   </main>
-  <aside id="side">
+  <div id="shade" class="hidden"></div>
+  <aside id="side" data-view="game">
+    <div class="sheethead phone-only">
+      <b id="sheetTitle"></b>
+      <button id="sheetClose" class="ghost" aria-label="Close">✕</button>
+    </div>
     <div class="sidehead">
       <div><b>Room <span id="sideCode"></span></b><div class="muted small" id="sideGoal"></div></div>
       <button id="leaveGameBtn" class="ghost small">Leave</button>
     </div>
     <div id="players"></div>
     <div id="sideInfo" class="muted small"></div>
+    <div id="costs" class="phone-only"></div>
+    <div class="sheetacts phone-only"><button id="viewBtn2"></button><button id="inviteBtn">Copy invite link</button></div>
     <div class="feedbox">
       <div class="tabs"><button class="tab active" data-tab="log">Log</button><button class="tab" data-tab="chat">Chat <span id="chatBadge"></span></button></div>
       <div id="logList" class="feed"></div>

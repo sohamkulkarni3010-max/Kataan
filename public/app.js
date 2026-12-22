@@ -20,8 +20,11 @@ const DEV = {
   monopoly: { name: 'Monopoly', icon: '💰', desc: 'Name a resource; everyone gives you all of theirs.' },
   vp: { name: 'Victory Point', icon: '⭐', desc: 'Worth 1 point (counted automatically).' },
 };
+const ic = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
+const DEV_IC = { knight: 'sword', roadBuilding: 'path', yearOfPlenty: 'gift', monopoly: 'coins', vp: 'star' };
+const costHtml = (c) => RES.flatMap((r) => Array(c[r] || 0).fill(`<span class="rchip" style="--rc:${RI[r].color}" title="${RI[r].name}">${ic(r)}</span>`)).join('');
 const costIcons = (c) => RES.flatMap((r) => Array(c[r] || 0).fill(RI[r].icon)).join('');
-const resLine = (r) => RES.filter((k) => r[k]).map((k) => `<span class="chip">${r[k]}${RI[k].icon}</span>`).join(' ');
+const resLine = (r) => RES.filter((k) => r[k]).map((k) => `<span class="rchip n" style="--rc:${RI[k].color}" title="${RI[k].name}">${r[k]}${ic(k)}</span>`).join(' ');
 
 // ---------------------------------------------------------------- identity & state
 let key = localStorage.getItem('hh_key');
@@ -31,14 +34,22 @@ let S = null;
 let mode = null; // 'road' | 'settlement' | 'city' | 'robber'
 let tab = 'log';
 let seenChat = 0;
-const ui = { give: {}, get: {}, bankGive: null, bankGet: null, discard: {}, discardNeed: 0, discardRound: null, modal: null, dismissedWin: false, tradeTab: 'players' };
+let pending = null; // spot picked by touch, waiting for a confirming tap
+const ui = { give: {}, get: {}, discard: {}, discardNeed: 0, discardRound: null, modal: null, dismissedWin: false };
+let gains = {}; // cards you just received, shown as a short +n on the hand
 
 $('nameInput').value = localStorage.getItem('hh_name') || '';
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('codeInput').value = urlRoom.toUpperCase();
 
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+const phoneMQ = matchMedia('(max-width: 860px), (max-height: 500px)');
+const isPhone = () => phoneMQ.matches;
+const TAP = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+// Only touch the page when the content really changed, so a tap is never lost and animations don't replay.
+function setHtml(el, h) { if (el.lastHtml === h) return false; el.lastHtml = h; el.innerHTML = h; return true; }
+
+function toast(msg, html) {
+  const t = $('toast'); if (html) t.innerHTML = html; else t.textContent = msg; t.classList.add('show');
   clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 function act(type, data = {}) { socket.emit('action', { type, ...data }, (res) => { if (res && res.error) toast(res.error); }); }
@@ -52,7 +63,7 @@ function enterRoom(code) { room = code; localStorage.setItem('hh_room', code); h
 function leaveRoom() {
   socket.emit('leave', {}, () => {
     room = null; S = null; localStorage.removeItem('hh_room'); history.replaceState(null, '', location.pathname);
-    destroyBoard(); show('home');
+    pending = null; openSheet(null); destroyBoard(); show('home');
   });
 }
 
@@ -66,11 +77,40 @@ $('joinBtn').onclick = () => {
 $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
 $('leaveBtn').onclick = leaveRoom;
 $('leaveGameBtn').onclick = () => { if (S && S.phase === 'ended') leaveRoom(); else if (confirm('Leave this game? You can rejoin with the room link while it is still running.')) leaveRoom(); };
-$('copyBtn').onclick = () => { navigator.clipboard?.writeText($('shareLink').value); toast('Link copied!'); };
+async function invite() {
+  const url = `${location.origin}${location.pathname}?room=${S.code}`;
+  if (isPhone() && navigator.share) { try { await navigator.share({ title: 'Hexhaven', text: `Join my Hexhaven game (room ${S.code})`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied!'); } catch { toast(`Room code: ${S.code}`); }
+}
+$('copyBtn').onclick = invite;
+$('inviteBtn').onclick = invite;
+if (isPhone() && navigator.share) $('copyBtn').textContent = $('inviteBtn').textContent = 'Invite friends';
 $('startBtn').onclick = () => act('start');
 $('addBotBtn').onclick = () => act('addBot');
 $('chatForm').onsubmit = (e) => { e.preventDefault(); const text = $('chatInput').value.trim(); if (text) act('chat', { text }); $('chatInput').value = ''; };
 document.querySelectorAll('.tab').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; renderFeeds(); }));
+
+// ---------------------------------------------------------------- phone sheet (game info, log and chat)
+let sheet = null; // null | 'game' | 'log' | 'chat'
+function openSheet(v) {
+  sheet = v;
+  if (v === 'log' || v === 'chat') tab = v;
+  $('side').classList.toggle('open', !!v);
+  $('shade').classList.toggle('hidden', !v);
+  if (v) { $('side').dataset.view = $('shade').dataset.view = v; $('sheetTitle').textContent = { game: 'Game', log: 'Game log', chat: 'Chat' }[v]; } else document.activeElement?.blur();
+  $('logBtn').classList.toggle('on', v === 'log'); $('chatBtn').classList.toggle('on', v === 'chat');
+  renderFeeds();
+  if (v === 'log' || v === 'chat') { const l = $(v + 'List'); l.scrollTop = l.scrollHeight; }
+}
+$('menuBtn').onclick = $('strip').onclick = () => openSheet('game');
+$('chatBtn').onclick = () => openSheet(sheet === 'chat' ? null : 'chat');
+$('ticker').onclick = $('logBtn').onclick = () => openSheet(sheet === 'log' ? null : 'log');
+$('sheetClose').onclick = $('shade').onclick = () => openSheet(null);
+// keep the chat box above the on-screen keyboard (iPhone overlays it instead of resizing the page)
+if (window.visualViewport) {
+  const kb = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - visualViewport.height - visualViewport.offsetTop))}px`);
+  visualViewport.addEventListener('resize', kb); visualViewport.addEventListener('scroll', kb);
+}
 
 socket.on('connect', () => {
   const code = room || (urlRoom ? urlRoom.toUpperCase() : null) || localStorage.getItem('hh_room');
@@ -80,6 +120,10 @@ socket.on('connect', () => {
 socket.on('disconnect', () => toast('Connection lost – reconnecting…'));
 socket.on('state', (s) => {
   const wasMine = S && waitingOnMe();
+  if (S && S.me && s.me && S.code === s.code) {
+    const up = Object.fromEntries(RES.map((k) => [k, s.me.resources[k] - S.me.resources[k]]).filter(([, n]) => n > 0));
+    if (Object.keys(up).length) { gains = up; clearTimeout(ui.gainT); ui.gainT = setTimeout(() => { gains = {}; }, 1500); }
+  }
   S = s;
   clockEnd = s.clock ? performance.now() + s.clock.ms : null;
   render();
@@ -101,10 +145,12 @@ function tickClock() {
     el.classList.toggle('low', sec <= 10);
     el.style.setProperty('--left', left / S.clock.total);
   });
+  $('timeBar').style.transform = `scaleX(${left === null ? 0 : left / S.clock.total})`;
+  $('timeBar').classList.toggle('low', left !== null && sec <= 10);
 }
 setInterval(tickClock, 200);
 
-function show(id) { ['home', 'lobby', 'game'].forEach((x) => $(x).classList.toggle('hidden', x !== id)); }
+function show(id) { document.body.classList.toggle('playing', id === 'game'); ['home', 'lobby', 'game'].forEach((x) => $(x).classList.toggle('hidden', x !== id)); }
 const me = () => S && S.players.find((p) => p.id === S.you);
 const pById = (id) => S.players.find((p) => p.id === id);
 const myTurn = () => S && S.currentId === S.you;
@@ -133,17 +179,47 @@ async function ensureBoard() {
   if (!boardView) boardView = new SvgBoard(host, onPick, RI);
   $('viewBtn').textContent = viewMode === '3d' ? '2D' : '3D';
   $('viewBtn').title = viewMode === '3d' ? 'Switch to flat 2D board' : 'Switch to 3D board';
-  if (S && S.board) boardView.update(S, mode);
+  $('viewBtn2').textContent = viewMode === '3d' ? 'Use 2D board' : 'Use 3D board';
+  layout();
+  if (S && S.board) boardView.update(S, mode, pending);
 }
 window.__hh = { board: () => boardView };
 function destroyBoard() { if (boardView) { boardView.destroy(); boardView = null; } }
 $('viewBtn').onclick = async () => { if (boardLoading) await boardLoading; viewMode = viewMode === '3d' ? '2d' : '3d'; localStorage.setItem('hh_view', viewMode); destroyBoard(); boardLoading = ensureBoard().finally(() => { boardLoading = null; }); };
+$('viewBtn2').onclick = () => { openSheet(null); $('viewBtn').click(); };
+// On phones the board fills the screen; tell it which edges are covered by the player strip and the cards.
+function layout() {
+  if (!S || $('game').classList.contains('hidden')) return;
+  const ban = $('banner'), phone = isPhone();
+  if (!phone) { ban.style.cssText = ''; if (boardView) boardView.setInsets(null); return; }
+  const st = $('stage').getBoundingClientRect(), strip = $('strip').getBoundingClientRect(), act = document.querySelector('.sp.active');
+  const side = matchMedia('(max-height: 500px) and (orientation: landscape)').matches; // held sideways: players sit in a column on the left
+  // the status flag hangs from whoever is playing
+  ban.classList.toggle('hidden', !act);
+  if (act) {
+    const a = act.getBoundingClientRect();
+    ban.style.minWidth = side ? '' : `${a.width}px`;
+    const w = ban.offsetWidth;
+    ban.style.left = `${side ? a.right + 2 : Math.max(8, Math.min(st.width - w - 8, a.left + a.width / 2 - w / 2))}px`;
+    ban.style.top = `${side ? a.top + 4 : a.bottom - 1}px`;
+  }
+  if (!boardView) return;
+  const low = (side ? document.querySelector('.hand') || $('logBtn') : $('logBtn')).getBoundingClientRect(), top = $('toprow').getBoundingClientRect();
+  boardView.setInsets(side ? { top: top.bottom + 2, bottom: st.bottom - low.top + 2, left: strip.right, right: 100 }
+    : { top: strip.bottom + 32, bottom: st.bottom - low.top + 4, left: 0, right: 0 });
+}
+const markMoved = () => setTimeout(() => $('stage').classList.toggle('moved', !!(boardView && boardView.moved())), 60);
+$('boardHost').addEventListener('pointerup', markMoved); $('boardHost').addEventListener('pointercancel', markMoved);
+window.addEventListener('resize', () => { if (S && S.phase !== 'lobby') render(); });
 $('zoomIn').onclick = () => boardView && boardView.zoom(1.3);
 $('zoomOut').onclick = () => boardView && boardView.zoom(1 / 1.3);
-$('zoomFit').onclick = () => boardView && boardView.reset();
+$('zoomFit').onclick = () => { if (boardView) boardView.reset(); markMoved(); };
 
-function onPick({ kind, id }) {
+function onPick({ kind, id, touch }) {
   if (!S) return;
+  // Fingers are less precise than a mouse: the first tap selects a spot, the second (or the Build button) confirms it.
+  if (touch && kind !== 'h' && !(pending && pending.kind === kind && pending.id === id)) { pending = { kind, id }; render(); return; }
+  pending = null;
   const building = S.phase === 'main' && (S.subphase === 'actions' || S.subphase === 'specialBuild');
   if (kind === 'e' && mode === 'road') { act('build', { kind: 'road', id }); if (building) mode = null; }
   else if (kind === 'v' && (mode === 'settlement' || mode === 'city')) { act('build', { kind: mode, id }); if (S.phase === 'main') mode = null; }
@@ -158,31 +234,32 @@ function render() {
   if (S.phase === 'lobby') { show('lobby'); renderLobby(); return; }
   show('game');
   syncMode();
-  if (boardView) boardView.update(S, mode); else if (!boardLoading) boardLoading = ensureBoard().finally(() => { boardLoading = null; });
+  if (boardView) boardView.update(S, mode, pending); else if (!boardLoading) boardLoading = ensureBoard().finally(() => { boardLoading = null; });
   renderBanner();
   renderPlayers();
   renderDock();
   renderOffer();
   renderFeeds();
   renderModal();
+  layout();
 }
 
 function renderLobby() {
   $('lobbyCode').textContent = S.code;
   $('shareLink').value = `${location.origin}${location.pathname}?room=${S.code}`;
   $('lobbyCount').textContent = `(${S.players.length}/6)`;
-  $('lobbyPlayers').innerHTML = S.players.map((p) =>
-    `<li><span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span><b>${esc(p.name)}</b>${p.id === S.hostId ? ' <span class="badge">host</span>' : ''}${p.isBot ? ' <span class="badge bot">🤖 bot</span>' : ''}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.isBot && S.hostId === S.you ? `<button class="small ghost rmbot" data-rmbot="${p.id}" title="Remove this bot">✕</button>` : ''}</li>`).join('');
+  setHtml($('lobbyPlayers'), S.players.map((p) =>
+    `<li><span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span><b>${esc(p.name)}</b>${p.id === S.hostId ? ' <span class="badge">host</span>' : ''}${p.isBot ? ' <span class="badge bot">🤖 bot</span>' : ''}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.isBot && S.hostId === S.you ? `<button class="small ghost rmbot" data-rmbot="${p.id}" title="Remove this bot">✕</button>` : ''}</li>`).join(''));
   $('lobbyPlayers').querySelectorAll('[data-rmbot]').forEach((b) => (b.onclick = () => act('removeBot', { id: b.dataset.rmbot })));
   $('addBotBtn').classList.toggle('hidden', S.hostId !== S.you || S.players.length >= 6);
   const mine = me();
   const taken = new Set(S.players.filter((p) => p.id !== S.you).map((p) => p.color));
-  $('colorPick').innerHTML = '<span class="muted small">Your colour</span>' + S.colors.map((c) =>
-    `<button style="background:${c}" class="${mine && mine.color === c ? 'mine' : ''}" ${taken.has(c) ? 'disabled' : ''} data-color="${c}" title="Pick colour"></button>`).join('');
+  setHtml($('colorPick'), '<span class="muted small">Your colour</span>' + S.colors.map((c) =>
+    `<button style="background:${c}" class="${mine && mine.color === c ? 'mine' : ''}" ${taken.has(c) ? 'disabled' : ''} data-color="${c}" title="Pick colour"></button>`).join(''));
   $('colorPick').querySelectorAll('button').forEach((b) => (b.onclick = () => act('color', { color: b.dataset.color })));
   const host = S.hostId === S.you, st = S.settings, dis = host ? '' : 'disabled';
   const opts = (cur, list) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`).join('');
-  $('lobbySettings').innerHTML = `
+  setHtml($('lobbySettings'), `
     <span title="When time runs out, a bot plays the move">Time per move</span><select id="setTimer" ${dis}>${opts(st.turnTimer, [[15, '15 seconds (fast)'], [30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [0, 'No limit']])}</select>
     <span title="Balanced dice follow the expected odds closely and avoid repeats">Dice</span><select id="setDice" ${dis}>${opts(st.dice, [['balanced', 'Balanced'], ['random', 'Fully random']])}</select>
     <span>Points to win</span><select id="setVp" ${dis}>${[6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map((n) => `<option ${n === st.vpToWin ? 'selected' : ''}>${n}</option>`).join('')}</select>
@@ -194,7 +271,7 @@ function renderLobby() {
     <span title="After each turn, the other players may build (no trading)">Special building phase</span><select id="setSb" ${dis}>
       <option value="auto" ${st.specialBuild === 'auto' ? 'selected' : ''}>Auto (5–6 players)</option>
       <option value="on" ${st.specialBuild === 'on' ? 'selected' : ''}>Always on</option>
-      <option value="off" ${st.specialBuild === 'off' ? 'selected' : ''}>Off</option></select>`;
+      <option value="off" ${st.specialBuild === 'off' ? 'selected' : ''}>Off</option></select>`);
   if (host) {
     $('setTimer').onchange = (e) => act('settings', { settings: { turnTimer: +e.target.value } });
     $('setDice').onchange = (e) => act('settings', { settings: { dice: e.target.value } });
@@ -209,6 +286,11 @@ function renderLobby() {
 }
 
 function syncMode() {
+  syncModeOnly();
+  const L = S.legal || {}, list = mode === 'road' ? L.roads : mode === 'settlement' ? L.settlements : mode === 'city' ? L.cities : null;
+  if (pending && !(list && list.includes(pending.id) && (pending.kind === 'e') === (mode === 'road'))) pending = null;
+}
+function syncModeOnly() {
   if (myBuild()) { if (!['road', 'settlement', 'city'].includes(mode)) mode = null; return; }
   if (!myTurn() || S.phase === 'ended' || S.subphase === 'specialBuild') { mode = null; return; }
   if (S.phase === 'setup') mode = S.subphase === 'settlement' ? 'settlement' : 'road';
@@ -218,6 +300,13 @@ function syncMode() {
   else if (mode === 'robber') mode = null;
 }
 
+// The few words that fit on the status flag of a phone.
+function shortStatus() {
+  const me = S.subphase === 'specialBuild' ? myBuild() : myTurn(), sub = S.subphase;
+  if (S.phase === 'setup') return `${me ? 'Place' : 'Placing'} ${sub}`;
+  const t = { roll: ['Roll the dice', 'Rolling'], discard: ['Discarding', 'Discarding'], moveRobber: ['Move the Raider', 'Moving Raider'], steal: ['Steal a card', 'Stealing'], specialBuild: ['Build now', 'May build'], roadBuilding: ['Free roads', 'Free roads'], actions: ['Your turn', 'Playing'] }[sub] || ['Your turn', 'Playing'];
+  return t[me ? 0 : 1];
+}
 function renderBanner() {
   const cur = pById(S.currentId), mine = myTurn();
   let txt;
@@ -225,16 +314,19 @@ function renderBanner() {
   else if (S.phase === 'setup') txt = mine ? `Place a ${S.subphase === 'settlement' ? 'settlement on a glowing corner' : 'road next to it'} · round ${S.setupRound}` : `${esc(cur.name)} is placing a ${S.subphase} · round ${S.setupRound}`;
   else if (S.subphase === 'roll') txt = mine ? 'Your turn – roll the dice' : `${esc(cur.name)} is about to roll`;
   else if (S.subphase === 'discard') txt = `Raider! Waiting for ${Object.keys(S.pendingDiscards).map((id) => esc(pById(id).name)).join(', ')} to discard`;
-  else if (S.subphase === 'moveRobber') txt = mine ? 'Click a tile to move the Raider' : `${esc(cur.name)} is moving the Raider`;
+  else if (S.subphase === 'moveRobber') txt = mine ? `${TAP} a tile to move the Raider` : `${esc(cur.name)} is moving the Raider`;
   else if (S.subphase === 'steal') txt = mine ? 'Choose who to steal from' : `${esc(cur.name)} is choosing who to rob`;
   else if (S.subphase === 'specialBuild') {
     const next = esc(pById(S.nextId).name);
-    txt = myBuild() ? (mode ? `Click a glowing spot to build a ${mode}` : `🔨 Special building – build or buy before ${next} rolls`) : `🔨 ${esc(pById(S.builderId).name)} may build before ${next} rolls`;
+    txt = myBuild() ? (mode ? `${TAP} a glowing spot to build a ${mode}` : `🔨 Special building – build or buy before ${next} rolls`) : `🔨 ${esc(pById(S.builderId).name)} may build before ${next} rolls`;
   } else if (S.subphase === 'roadBuilding') txt = mine ? `Place ${S.freeRoads} free road${S.freeRoads > 1 ? 's' : ''}` : `${esc(cur.name)} is building free roads`;
-  else if (mine) txt = mode ? `Click a glowing spot to build a ${mode}` : 'Build, trade, then end your turn';
+  else if (mine) txt = mode ? `${TAP} a glowing spot to build a ${mode}` : 'Build, trade, then end your turn';
   else txt = `${esc(cur.name)}'s turn`;
+  const hint = waitingOnMe() && !(me() && me().auto) && (S.phase === 'setup' || S.subphase === 'specialBuild' || (mode && S.subphase !== 'discard')) ? txt : null;
+  setHtml($('ticker'), hint || (S.log.length ? logHtml(S.log[S.log.length - 1].text) : ''));
+  $('ticker').classList.toggle('hint', !!hint);
   const who = S.phase === 'ended' ? null : (S.subphase === 'specialBuild' ? pById(S.builderId) : cur);
-  $('banner').innerHTML = (who ? `<span class="dot" style="background:${who.color}"></span>` : '') + `<span>${txt}</span><span class="clock hidden"></span>`;
+  setHtml($('banner'), (who ? `<span class="dot" style="background:${who.color}"></span>` : '') + `<span class="long">${txt}</span><span class="short">${shortStatus()}</span><span class="clock hidden"></span>`);
   tickClock();
   $('banner').classList.toggle('mine', S.subphase === 'specialBuild' ? myBuild() : mine && S.phase !== 'ended');
   $('sideCode').textContent = S.code;
@@ -243,19 +335,28 @@ function renderBanner() {
 }
 
 function renderPlayers() {
-  let h = '';
+  let h = '', strip = '';
   for (const p of S.players) {
     const active = S.phase !== 'ended' && (S.subphase === 'specialBuild' ? p.id === S.builderId : p.id === S.currentId);
     const badges = (S.longestRoad.pid === p.id ? '<span class="badge" title="Longest Road +2">🛣️ Longest road</span>' : '') + (S.largestArmy.pid === p.id ? '<span class="badge" title="Largest Army +2">⚔️ Largest army</span>' : '');
     h += `<div class="pcard ${active ? 'active' : ''} ${p.connected ? '' : 'off'}" style="--pc:${p.color}">
       <span class="avatar" style="background:${p.color}">${esc(p.name[0] || '?')}</span>
       <div class="pinfo"><div class="pname">${esc(p.name)}${p.id === S.you ? ' <span class="muted">(you)</span>' : ''}${p.connected ? '' : ' <span class="offline">offline</span>'}${p.isBot ? ' <span class="badge bot">🤖 bot</span>' : ''}${p.auto && !p.isBot ? ' <span class="badge bot" title="A bot is playing this seat for now">🤖 bot playing</span>' : ''}</div>
-        <div class="pstats"><span title="Resource cards">🃏 ${p.resCount}</span><span title="Development cards">📜 ${p.devCount}</span><span title="Knights played">⚔️ ${p.knights}</span><span title="Longest road length">🛣️ ${p.roadLen}</span></div>
+        <div class="pstats"><span title="Resource cards">${ic('cards')} ${p.resCount}</span><span class="pd" title="Development cards">${ic('dev')} ${p.devCount}</span><span title="Knights played">${ic('sword')} ${p.knights}</span><span title="Longest road length">${ic('path')} ${p.roadLen}</span></div>
         ${badges ? `<div class="pbadges">${badges}</div>` : ''}</div>
       <div class="pvp" title="Victory points"><b>${p.vp}</b><small>${p.id === S.you || S.phase === 'ended' ? 'VP' : 'VP+'}</small></div></div>`;
+    strip += `<div class="sp ${active ? 'active' : ''} ${p.connected ? '' : 'off'}" style="--pc:${p.color}">
+      <div class="sph"><b>${p.vp}</b><span>${p.auto && !p.isBot ? ic('bot') : ''}${p.id === S.you ? 'You' : esc(p.name)}</span></div>
+      <div class="spb"><span class="mc" title="Resource cards">${p.resCount}</span><span class="mc dev" title="Development cards">${p.devCount}</span><span class="st ${S.largestArmy.pid === p.id ? 'top' : ''}" title="Knights played">${ic('sword')}${p.knights}</span><span class="st ${S.longestRoad.pid === p.id ? 'top' : ''}" title="Longest road">${ic('path')}${p.roadLen}</span></div></div>`;
   }
-  $('players').innerHTML = h;
-  $('sideInfo').innerHTML = S.bank ? `Bank ${RES.map((r) => `${RI[r].icon}${S.bank[r]}`).join(' ')} · 📜 ${S.devDeckCount}` : '';
+  setHtml($('players'), h);
+  $('strip').dataset.n = S.players.length;
+  setHtml($('strip'), strip);
+  const bank = S.bank ? RES.map((r) => `<span class="rchip n" style="--rc:${RI[r].color}" title="${RI[r].name}">${ic(r)}${S.bank[r]}</span>`).join('') + `<span class="rchip n" style="--rc:#7c3aed" title="Development cards">${ic('dev')}${S.devDeckCount}</span>` : '';
+  setHtml($('sideInfo'), bank && `<div class="lbl">Bank</div><div class="bankline">${bank}</div>`);
+  setHtml($('bankRow'), bank);
+  setHtml($('goalChip'), `${ic('star')}${S.settings.vpToWin}`);
+  if (S.costs) setHtml($('costs'), `<div class="lbl">Building costs</div>${[['road', 'Road', 'road'], ['house', 'Settlement · 1 point', 'settlement'], ['city', 'City · 2 points', 'city'], ['dev', 'Dev card', 'dev']].map(([i, l, k]) => `<div class="costline"><span class="ci ${i}" style="color:${me() ? me().color : '#888'}">${ic(i)}</span><span>${l}</span><span>${costHtml(S.costs[k])}</span></div>`).join('')}`);
 }
 
 const DIE = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
@@ -263,41 +364,49 @@ const dieFace = (n, red) => `<div class="die ${red ? 'red' : ''}" title="${n}">$
 
 function renderDock() {
   const m = me(), my = S.me, mine = myTurn(), main = S.phase === 'main';
-  if (!my) { $('dock').innerHTML = ''; return; }
+  if (!my) { setHtml($('dock'), ''); return; }
   const acts = mine && main && S.subphase === 'actions';
   const builds = acts || myBuild();
   const res = my.resources, C = S.costs;
   const can = (c) => RES.every((r) => (res[r] || 0) >= (c[r] || 0));
   let h = '<div class="hand">';
-  for (const r of RES) h += `<div class="rcard ${res[r] ? '' : 'zero'}" style="--rc:${RI[r].color}" title="${RI[r].name}"><span class="ric">${RI[r].icon}</span><span class="rcount">${res[r]}</span></div>`;
+  for (const r of RES) h += `<div class="rcard ${res[r] ? `s${Math.min(res[r], 5)}` : 'zero'} ${gains[r] ? 'gain' : ''}" style="--rc:${RI[r].color}" title="${RI[r].name}"><span class="ric">${ic(r)}</span><span class="rcount">${res[r]}</span>${gains[r] ? `<span class="plus">+${gains[r]}</span>` : ''}</div>`;
+  if (!RES.some((r) => res[r]) && !my.devCards.length) h += '<span class="nocards">Your cards will appear here</span>';
   const groups = {};
   for (const c of my.devCards) { const g = (groups[c.type] ||= { n: 0, playable: false }); g.n++; if (c.playable) g.playable = true; }
   const canPlay = mine && main && (S.subphase === 'roll' || S.subphase === 'actions') && !my.playedDevThisTurn;
   if (my.devCards.length) h += '<span class="sep"></span>';
   for (const [t, g] of Object.entries(groups)) {
     const ok = t !== 'vp' && canPlay && g.playable;
-    h += `<button class="dcard ${ok ? 'ready' : ''}" data-dev="${t}" ${ok ? '' : 'disabled'} title="${DEV[t].name}: ${DEV[t].desc}${t !== 'vp' && !ok ? ' (not playable now)' : ''}"><span class="ric">${DEV[t].icon}</span><span class="rcount">${g.n}</span></button>`;
+    h += `<button class="dcard ${ok ? 'ready' : ''}" data-dev="${t}" ${ok ? '' : `aria-disabled="true" data-why="${DEV[t].name}: ${DEV[t].desc}${t === 'vp' ? '' : ' Not playable right now.'}"`} title="${DEV[t].name}: ${DEV[t].desc}${t !== 'vp' && !ok ? ' (not playable now)' : ''}"><span class="ric">${ic(DEV_IC[t])}</span><span class="rcount">${g.n}</span></button>`;
   }
   h += '</div><div class="acts">';
-  if (main) {
-    const btn = (k, icon, label, cost, enabled, attr) => `<button class="act ${mode === k && builds ? 'on' : ''}" ${attr} ${enabled ? '' : 'disabled'} title="${label}: ${cost}"><span class="ai">${icon}</span><span class="al">${label}</span><span class="ac">${cost}</span></button>`;
-    h += btn('road', '🛣️', `Road`, costIcons(C.road), builds && can(C.road) && m.roadsLeft, 'data-mode="road"');
-    h += btn('settlement', '🏠', `Settlement`, costIcons(C.settlement), builds && can(C.settlement) && m.settlementsLeft, 'data-mode="settlement"');
-    h += btn('city', '🏰', `City`, costIcons(C.city), builds && can(C.city) && m.citiesLeft, 'data-mode="city"');
-    h += btn('', '📜', `Dev card`, costIcons(C.dev), builds && can(C.dev) && S.devDeckCount, 'data-a="buyDev"');
-    h += `<button class="act" data-a="openTrade" ${acts ? '' : 'disabled'} title="Trade with players or the bank"><span class="ai">🤝</span><span class="al">Trade</span><span class="ac">&nbsp;</span></button>`;
+  const what = pending && (pending.kind === 'e' ? 'road' : mode);
+  if (pending) {
+    h += `<div class="confirm"><b>Build ${what} here?</b><button class="big" data-a="unpick">Cancel</button><button class="primary big" data-a="confirmPick">✓ Build</button></div>`;
+  } else if (main || isPhone()) {
+    // On your turn a button you can't afford stays tappable and explains what is missing.
+    const btn = (k, icon, label, short, cost, enabled, attr, left) => `<button class="act ${mode === k && builds ? 'on' : ''} ${builds && !enabled ? 'no' : ''}" ${attr} ${builds ? '' : 'disabled'} ${builds && !enabled ? `aria-disabled="true" data-why="${left === 0 ? `No ${label.toLowerCase()} pieces left` : label}" ${left === 0 ? '' : `data-cost="${cost}"`}` : ''} title="${label}: ${costIcons(C[cost])}"><span class="ai" style="color:${m.color}">${ic(icon)}</span><span class="al"><span class="long">${label}</span><span class="short">${short}</span></span><span class="ac">${costHtml(C[cost])}</span>${k ? `<span class="aleft" title="Pieces left">${left}</span>` : ''}</button>`;
+    h += btn('road', 'road', 'Road', 'Road', 'road', builds && can(C.road) && m.roadsLeft, 'data-mode="road"', m.roadsLeft);
+    h += btn('settlement', 'house', 'Settlement', 'House', 'settlement', builds && can(C.settlement) && m.settlementsLeft, 'data-mode="settlement"', m.settlementsLeft);
+    h += btn('city', 'city', 'City', 'City', 'city', builds && can(C.city) && m.citiesLeft, 'data-mode="city"', m.citiesLeft);
+    h += btn('', 'dev', 'Dev card', 'Card', 'dev', builds && can(C.dev) && S.devDeckCount, 'data-a="buyDev"', S.devDeckCount).replace('class="ai"', 'class="ai devi"');
+    h += `<button class="act" data-a="openTrade" ${acts ? '' : 'disabled'} title="Trade with players or the bank"><span class="ai">${ic('trade')}</span><span class="al">Trade</span></button>`;
   }
   let t = '';
-  if (S.dice) t += `<div class="dice">${dieFace(S.dice[0], false)}${dieFace(S.dice[1], true)}</div>`;
-  if (m.auto) t += '<button class="primary" data-a="back">🤖 Take over</button>';
-  else if (mine && main && S.subphase === 'roll') t += '<button class="primary big" data-a="roll">🎲 Roll</button>';
-  else if (mine && S.subphase === 'roadBuilding') t += '<button class="big" data-a="endRoadBuilding">Skip roads</button>';
-  else if (acts) t += '<button class="primary big" data-a="endTurn">End turn</button>';
-  else if (myBuild()) t += '<button class="primary big" data-a="passBuild">Done building</button>';
+  const dice = S.dice ? `<div class="dice">${dieFace(S.dice[0], false)}${dieFace(S.dice[1], true)}</div>` : '';
+  setHtml($('phoneDice'), dice);
+  t += dice;
+  if (pending) t = '';
+  else if (m.auto) t += '<button class="primary" data-a="back">' + ic('bot') + '<span>Take over</span></button>';
+  else if (mine && main && S.subphase === 'roll') t += '<button class="primary big" data-a="roll">' + ic('dice') + '<span>Roll</span></button>';
+  else if (mine && S.subphase === 'roadBuilding') t += '<button class="big" data-a="endRoadBuilding">Skip<span class="long"> roads</span></button>';
+  else if (acts) t += '<button class="primary big" data-a="endTurn">' + ic('end') + '<span>End turn</span></button>';
+  else if (myBuild()) t += '<button class="primary big" data-a="passBuild">' + ic('end') + '<span>Done<span class="long"> building</span></span></button>';
   if (t) h += `<div class="turnbox">${t}</div>`;
   h += '</div>';
-  if (!main && !t) h = h.replace('<div class="acts"></div>', '');
-  $('dock').innerHTML = h;
+  h = h.replace('<div class="acts"></div>', '');
+  setHtml($('dock'), h);
 }
 
 function renderOffer() {
@@ -320,10 +429,23 @@ function renderOffer() {
       <div class="row"><button class="small primary grow" data-respond="1" ${canAfford && r !== 'accept' ? '' : 'disabled'}>${r === 'accept' ? 'Accepted ✓' : 'Accept'}</button>
       <button class="small grow" data-respond="0" ${r === 'decline' ? 'disabled' : ''}>${r === 'decline' ? 'Declined' : 'Decline'}</button></div>`;
   }
-  box.innerHTML = h;
+  setHtml(box, h);
+  box.classList.toggle('mine', o.from === S.you);
   box.classList.remove('hidden');
 }
 
+// Log lines with coloured names and card icons.
+function logHtml(text) {
+  const rx = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), byName = new Map(S.players.map((p) => [p.name, p])), byRes = new Map(RES.map((r) => [RI[r].name, r]));
+  const names = [...byName.keys()].sort((a, b) => b.length - a.length).map(rx).join('|');
+  const re = new RegExp(`(\\d+) (${[...byRes.keys()].join('|')})(?![\\w])|(?<![\\w])(${names})(?![\\w])`, 'g');
+  let out = '', at = 0;
+  for (const m of text.matchAll(re)) {
+    out += esc(text.slice(at, m.index)); at = m.index + m[0].length;
+    if (m[2]) { const k = byRes.get(m[2]); out += `<span class="rchip n" style="--rc:${RI[k].color}" title="${m[2]}">${m[1]}${ic(k)}</span>`; } else out += `<b class="ln" style="--pc:${byName.get(m[3]).color}">${esc(m[3])}</b>`;
+  }
+  return out + esc(text.slice(at));
+}
 function renderFeeds() {
   if (!S) return;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
@@ -331,14 +453,14 @@ function renderFeeds() {
   $('chatList').classList.toggle('hidden', tab !== 'chat');
   const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 30;
   const ll = $('logList'), lb = atBottom(ll);
-  ll.innerHTML = S.log.map((l) => `<div>${esc(l.text)}</div>`).join('');
+  setHtml(ll, S.log.map((l) => `<div>${logHtml(l.text)}</div>`).join(''));
   if (lb) ll.scrollTop = ll.scrollHeight;
   const cl = $('chatList'), cb = atBottom(cl);
-  cl.innerHTML = S.chat.map((c) => `<div><b style="color:${c.color === '#f2f2f2' ? '#888' : c.color}">${esc(c.name)}:</b> ${esc(c.text)}</div>`).join('') || '<div class="muted">No messages yet.</div>';
+  setHtml(cl, S.chat.map((c) => `<div><b style="color:${c.color === '#f2f2f2' ? '#888' : c.color}">${esc(c.name)}:</b> ${esc(c.text)}</div>`).join('') || '<div class="muted">No messages yet.</div>');
   if (cb) cl.scrollTop = cl.scrollHeight;
   const last = S.chat.length ? S.chat[S.chat.length - 1].t : 0;
-  if (tab === 'chat') seenChat = last;
-  $('chatBadge').textContent = S.chat.filter((c) => c.t > seenChat && c.pid !== S.you).length || '';
+  if (tab === 'chat' && (!isPhone() || sheet === 'chat')) seenChat = last;
+  $('chatBadge').textContent = $('chatDot').textContent = S.chat.filter((c) => c.t > seenChat && c.pid !== S.you).length || '';
 }
 
 // ---------------------------------------------------------------- dock & popup clicks
@@ -346,6 +468,14 @@ function onUiClick(e) {
   const t = e.target.closest('button');
   if (!t || t.disabled || !S) return;
   const a = t.dataset.a;
+  if (t.dataset.cost) return toast('', `${t.dataset.why} costs ${costHtml(S.costs[t.dataset.cost])}`);
+  if (t.dataset.why) return toast(t.dataset.why);
+  if (a === 'confirmPick') return pending && onPick(pending);
+  if (a === 'unpick') { pending = null; return render(); }
+  if (t.dataset.mode) {
+    const L = S.legal || {}, spots = { road: L.roads, settlement: L.settlements, city: L.cities }[t.dataset.mode];
+    if (mode !== t.dataset.mode && spots && !spots.length) return toast(t.dataset.mode === 'city' ? 'You need a settlement to upgrade' : `No free spot for a ${t.dataset.mode} yet`);
+  }
   if (t.dataset.mode) { mode = mode === t.dataset.mode ? null : t.dataset.mode; render(); return; }
   if (t.dataset.dev) {
     const c = t.dataset.dev;
@@ -356,32 +486,34 @@ function onUiClick(e) {
   }
   if (t.dataset.with) { act('acceptOffer', { with: t.dataset.with }); return; }
   if (t.dataset.respond !== undefined) { act('respond', { offerId: S.tradeOffer.id, accept: t.dataset.respond === '1' }); return; }
-  if (a === 'openTrade') { ui.modal = { kind: 'trade' }; renderModal(); return; }
+  if (a === 'openTrade') { $('toast').classList.remove('show'); ui.modal = { kind: 'trade' }; renderModal(); return; }
   if (a) act(a);
 }
 $('dock').addEventListener('click', onUiClick);
 $('offerPop').addEventListener('click', onUiClick);
 
 // ---------------------------------------------------------------- modals
+// A resource card you tap to add one, with a minus button to take one back.
+const stepCard = (r, n, max, attr) => `<div class="step"><button class="tile" style="--rc:${RI[r].color}" ${attr(1)} ${n >= max ? 'disabled' : ''} aria-label="Add ${RI[r].name}"><span class="ric">${ic(r)}</span>${n ? `<span class="rcount">${n}</span>` : ''}</button><button class="minus" ${attr(-1)} ${n ? '' : 'disabled'} aria-label="Remove ${RI[r].name}">−</button></div>`;
+const haveRow = (have) => `<div class="cardrow have">${RES.map((r) => `<span>have ${have[r]}</span>`).join('')}</div>`;
+// If the chosen cards match your bank or harbour rates, returns the list of bank trades to make.
+function bankPlan() {
+  const R = S.me.ratios, take = RES.flatMap((r) => Array(ui.get[r] || 0).fill(r)), pay = [];
+  for (const r of RES) { const n = ui.give[r] || 0; if (n % R[r] || (n && ui.get[r])) return null; pay.push(...Array(n / R[r]).fill(r)); }
+  if (!pay.length || pay.length !== take.length || RES.some((r) => (ui.get[r] || 0) > S.bank[r])) return null;
+  return pay.map((give, i) => ({ give, get: take[i] }));
+}
 function tradeModal() {
-  const my = S.me, R = my.ratios, tabBtn = (k, l) => `<button class="seg ${ui.tradeTab === k ? 'on' : ''}" data-ttab="${k}">${l}</button>`;
-  let h = `<div class="mhead"><h3>Trade</h3><button class="ghost small" data-m="cancel">✕</button></div><div class="segs">${tabBtn('players', 'With players')}${tabBtn('bank', 'With bank / harbour')}</div>`;
-  if (ui.tradeTab === 'players') {
-    if (S.tradeOffer) h += '<p class="muted">You already have an offer out – see the panel on the board.</p>';
-    h += '<div class="trade-grid"><span></span>' + RES.map((r) => `<span class="th">${RI[r].icon}</span>`).join('');
-    h += '<span class="lbl">You have</span>' + RES.map((r) => `<span class="muted">${my.resources[r]}</span>`).join('');
-    for (const side of ['give', 'get']) {
-      h += `<span class="lbl">${side === 'give' ? 'You give' : 'You get'}</span>`;
-      for (const r of RES) h += `<div class="step"><button data-step="${side}:${r}:1">▲</button><b>${ui[side][r] || 0}</b><button data-step="${side}:${r}:-1">▼</button></div>`;
-    }
-    h += `</div><div class="row"><button data-m="clearTrade">Clear</button><button class="primary grow" data-m="offer" ${S.tradeOffer ? 'disabled' : ''}>Offer to everyone</button></div>`;
-  } else {
-    h += `<p class="muted small">Your rates: ${RES.map((r) => `${RI[r].icon} ${R[r]}:1`).join(' · ')}</p>
-      <div class="lbl">Give</div><div class="pickrow">${RES.map((r) => `<button class="${ui.bankGive === r ? 'on' : ''}" data-bgive="${r}" ${my.resources[r] >= R[r] ? '' : 'disabled'}>${R[r]}× ${RI[r].icon}</button>`).join('')}</div>
-      <div class="lbl">Get</div><div class="pickrow">${RES.map((r) => `<button class="${ui.bankGet === r ? 'on' : ''}" data-bget="${r}" ${S.bank[r] ? '' : 'disabled'}>1× ${RI[r].icon}</button>`).join('')}</div>
-      <button class="primary" data-m="bankTrade" ${ui.bankGive && ui.bankGet && ui.bankGive !== ui.bankGet ? '' : 'disabled'}>Trade with bank</button>`;
+  const my = S.me, some = (o) => RES.some((r) => o[r]);
+  let h = '';
+  for (const side of ['get', 'give']) {
+    h += `<div class="tside ${side}"><div class="lbl">${side === 'give' ? 'You give' : 'You get'}</div><div class="cardrow">${RES.map((r) => stepCard(r, ui[side][r] || 0, side === 'give' ? my.resources[r] : 19, (d) => `data-step="${side}:${r}:${d}"`)).join('')}</div>`;
+    if (side === 'give') h += `<div class="cardrow have">${RES.map((r) => `<span>have ${my.resources[r]}<br><b>${my.ratios[r]}:1</b></span>`).join('')}</div>`;
+    h += '</div>';
   }
-  return h;
+  return `<div class="mhead"><h3>Trade</h3><span class="clock hidden" title="Time left"></span><button class="ghost" data-m="cancelTrade" aria-label="Close">✕</button></div>${h}
+    <div class="row"><button class="big" data-m="clearTrade" ${some(ui.give) || some(ui.get) ? '' : 'disabled'}>Clear</button><button class="big grow bankbtn" data-m="bankTrade" ${bankPlan() ? '' : 'disabled'}>With bank</button><button class="primary big grow" data-m="offer" ${S.tradeOffer || !some(ui.give) || !some(ui.get) ? 'disabled' : ''}>Ask players</button></div>
+    <p class="muted small tnote">${S.tradeOffer ? 'You already have an offer out.' : 'Bank: give the number of cards shown under each card to get 1 of your choice.'}</p>`;
 }
 
 function renderModal() {
@@ -403,23 +535,23 @@ function renderModal() {
   } else if (S.subphase === 'discard' && need) {
     if (ui.discardRound !== S.turnNumber) { ui.discard = {}; ui.discardNeed = need; ui.discardRound = S.turnNumber; }
     const sel = RES.reduce((s, r) => s + (ui.discard[r] || 0), 0);
-    h = `<h3>The Raider strikes! Discard ${need} card${need > 1 ? 's' : ''}</h3><div class="trade-grid"><span></span>${RES.map((r) => `<span class="th">${RI[r].icon}</span>`).join('')}
-      <span class="lbl">You have</span>${RES.map((r) => `<span class="muted">${S.me.resources[r]}</span>`).join('')}
-      <span class="lbl">Discard</span>${RES.map((r) => `<div class="step"><button data-dstep="${r}:1">▲</button><b>${ui.discard[r] || 0}</b><button data-dstep="${r}:-1">▼</button></div>`).join('')}</div>
-      <button class="primary" data-m="discard" ${sel === need ? '' : 'disabled'}>Discard (${sel}/${need})</button>`;
+    h = `<h3>The Raider strikes! Discard ${need} card${need > 1 ? 's' : ''}</h3><div class="cardrow">${RES.map((r) => stepCard(r, ui.discard[r] || 0, sel >= need ? 0 : S.me.resources[r], (d) => `data-dstep="${r}:${d}"`)).join('')}</div>${haveRow(S.me.resources)}
+      <button class="primary big" data-m="discard" ${sel === need ? '' : 'disabled'}>Discard (${sel}/${need})</button>`;
   } else if (S.subphase === 'steal' && myTurn() && !botActs) {
     h = `<h3>Steal a card from…</h3><div class="pickrow">${S.stealFrom.map((id) => { const p = pById(id); return `<button data-steal="${id}"><span class="avatar xs" style="background:${p.color}">${esc(p.name[0])}</span> ${esc(p.name)} (${p.resCount})</button>`; }).join('')}</div>`;
   } else if (ui.modal && ui.modal.kind === 'yop') {
     const picks = ui.modal.picks;
-    h = `<h3>🎁 Year of Plenty – pick 2 resources</h3><div class="pickrow">${RES.map((r) => `<button data-yop="${r}" ${S.bank[r] ? '' : 'disabled'}>${RI[r].icon}<br>${RI[r].name}</button>`).join('')}</div>
-      <div>Chosen: ${picks.map((r) => RI[r].icon).join(' ') || '—'}</div>
+    h = `<h3>🎁 Year of Plenty – pick 2 resources</h3><div class="pickrow">${RES.map((r) => `<button data-yop="${r}" ${S.bank[r] ? '' : 'disabled'}><span class="rchip big" style="--rc:${RI[r].color}">${ic(r)}</span><br>${RI[r].name}</button>`).join('')}</div>
+      <div>Chosen: ${picks.map((r) => costHtml({ [r]: 1 })).join(' ') || '—'}</div>
       <div class="row"><button data-m="cancel">Cancel</button><button class="primary grow" data-m="yop" ${picks.length === 2 ? '' : 'disabled'}>Take them</button></div>`;
   } else if (ui.modal && ui.modal.kind === 'mono') {
-    h = `<h3>💰 Monopoly – which resource?</h3><div class="pickrow">${RES.map((r) => `<button data-mono="${r}">${RI[r].icon}<br>${RI[r].name}</button>`).join('')}</div><button data-m="cancel">Cancel</button>`;
+    h = `<h3>💰 Monopoly – which resource?</h3><div class="pickrow">${RES.map((r) => `<button data-mono="${r}"><span class="rchip big" style="--rc:${RI[r].color}">${ic(r)}</span><br>${RI[r].name}</button>`).join('')}</div><button data-m="cancel">Cancel</button>`;
   } else if (ui.modal && ui.modal.kind === 'trade') h = tradeModal();
-  if (h && S.phase !== 'ended') h = '<span class="clock modalclock hidden" title="Time left"></span>' + h;
+  const kind = S.phase !== 'ended' && h && ui.modal && ui.modal.kind === 'trade' && h.includes('tside') ? 'trade' : '';
+  box.dataset.kind = kind;
+  if (h && S.phase !== 'ended' && !kind) h = '<span class="clock modalclock hidden" title="Time left"></span>' + h;
   box.classList.toggle('hidden', !h);
-  body.innerHTML = h || '';
+  setHtml(body, h || '');
   tickClock();
 }
 
@@ -442,16 +574,14 @@ $('modalBody').addEventListener('click', (e) => {
   else if (d.m === 'cancel') { ui.modal = null; renderModal(); }
   else if (d.m === 'closeWin') { ui.dismissedWin = true; renderModal(); }
   else if (d.m === 'menu') leaveRoom();
-  else if (d.ttab) { ui.tradeTab = d.ttab; renderModal(); }
+  else if (d.m === 'cancelTrade') { ui.modal = null; ui.give = {}; ui.get = {}; renderModal(); }
   else if (d.step) {
     const [side, r, n] = d.step.split(':');
     ui[side][r] = Math.max(0, Math.min(side === 'give' ? S.me.resources[r] : 19, (ui[side][r] || 0) + +n));
     renderModal();
   } else if (d.m === 'clearTrade') { ui.give = {}; ui.get = {}; renderModal(); }
   else if (d.m === 'offer') { act('offer', { give: ui.give, get: ui.get }); ui.give = {}; ui.get = {}; ui.modal = null; renderModal(); }
-  else if (d.bgive) { ui.bankGive = d.bgive; renderModal(); }
-  else if (d.bget) { ui.bankGet = d.bget; renderModal(); }
-  else if (d.m === 'bankTrade') act('bankTrade', { give: ui.bankGive, get: ui.bankGet });
+  else if (d.m === 'bankTrade') { for (const t of bankPlan() || []) act('bankTrade', t); ui.give = {}; ui.get = {}; ui.modal = null; renderModal(); }
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
